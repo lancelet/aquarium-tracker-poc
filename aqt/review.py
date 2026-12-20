@@ -4,15 +4,17 @@
           four moments spread over its life, cropped from the full-resolution
           video, first as-is and then with its mask outlined. Also writes
           tracks.json (one entry per track) for the reviewer to fill in.
-  apply   Read verdicts.json ({"<track id>": "shrimp" | "fish" | "snail" |
-          "none" | "unsure"}), set each track's class, and drop "none".
+  apply   Read one or more verdict files ({"<track id>": verdict}, or
+          {"<track id>": {"verdict": verdict, "note": "..."}}, where verdict is
+          "shrimp" | "fish" | "snail" | "none" | "unsure"), set each track's
+          class, and drop "none".
           "unsure" tracks keep the detector's class and are tagged for a person.
 
 The reviewer can be a person or a vision-language model looking at the sheets.
 
 Usage (inside the container):
   python -m aqt.review sheets --labels d/labels.json --out d/sheets
-  python -m aqt.review apply --labels d/labels.json --verdicts d/verdicts.json --out d/reviewed.json
+  python -m aqt.review apply --labels d/labels.json --verdicts d/verdicts/*.json --out d/reviewed.json
 """
 
 import argparse
@@ -99,7 +101,13 @@ def sheets(args):
 
 def apply(args):
     data = labels.load(args.labels)
-    verdicts = {int(k): v for k, v in json.loads(Path(args.verdicts).read_text()).items()}
+    verdicts, notes = {}, {}
+    for path in args.verdicts:
+        for key, value in json.loads(Path(path).read_text()).items():
+            if isinstance(value, dict):
+                notes[int(key)] = value.get("note", "")
+                value = value["verdict"]
+            verdicts[int(key)] = value
     allowed = set(CLASSES) | {"none", "unsure"}
     bad = {v for v in verdicts.values() if v not in allowed}
     if bad:
@@ -128,9 +136,12 @@ def apply(args):
     for n, ann in enumerate(kept, 1):
         ann["id"] = n
     data["annotations"] = kept
-    data["info"]["review"] = {"reviewer": args.reviewer, "tracks": dict(counts)}
+    data["info"]["review"] = {
+        "reviewer": args.reviewer, "tracks": dict(counts),
+        "verdicts": {str(t): {"verdict": verdicts[t], "note": notes.get(t, "")} for t in sorted(track_ids)},
+    }
     labels.save(args.out, data)
-    print(data["info"]["review"])
+    print({"reviewer": args.reviewer, "tracks": dict(counts)})
 
 
 def main():
@@ -142,7 +153,7 @@ def main():
     s.set_defaults(run=sheets)
     a = sub.add_parser("apply")
     a.add_argument("--labels", required=True)
-    a.add_argument("--verdicts", required=True)
+    a.add_argument("--verdicts", required=True, nargs="+")
     a.add_argument("--out", required=True)
     a.add_argument("--reviewer", required=True, help="who or what gave the verdicts")
     a.add_argument("--source", default="auto+review")

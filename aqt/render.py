@@ -68,7 +68,9 @@ def main():
             counts = defaultdict(int)
             for ann in by_image[image["id"]]:
                 colour = PALETTE[ann["track_id"] % len(PALETTE)]
-                counts[names[ann["category_id"]]] += 1
+                # Tracks a reviewer could not classify are shown as "unsure".
+                name = "unsure" if ann.get("needs_human") else names[ann["category_id"]]
+                counts[name] += 1
                 x, y, w, h = ann["bbox"]
                 # Work on the animal's own patch of the frame; full-frame masks are slow.
                 pad = 6
@@ -92,7 +94,7 @@ def main():
                 cx, cy = ann.get("centroid") or (x + w / 2, y + h / 2)
                 trails[ann["track_id"]].append((n, (cx * scale, cy * scale)))
                 cv2.circle(over, (int(cx * scale), int(cy * scale)), 2, colour, -1, cv2.LINE_AA)
-                text(over, f"{names[ann['category_id']]} {ann['track_id']}",
+                text(over, f"{name} {ann['track_id']}",
                      (ox0, max(oy0 - 6, 16)), 0.45, colour, 1)
             for track_id, trail in trails.items():
                 colour = PALETTE[track_id % len(PALETTE)]
@@ -105,7 +107,7 @@ def main():
                     alpha = 1.0 - age / trail_len
                     cv2.line(over, (int(p0[0]), int(p0[1])), (int(p1[0]), int(p1[1])),
                              tuple(int(c * alpha) for c in colour), 2, cv2.LINE_AA)
-            summary = " | ".join(f"{name}: {counts[name]}" for name in names.values() if counts[name])
+            summary = " | ".join(f"{name}: {counts[name]}" for name in [*names.values(), "unsure"] if counts[name])
             text(over, summary or "nothing detected", (24, 48), 1.0, (255, 255, 255))
             if args.style == "presentation":
                 text(over, "Outlines drawn by software - automatic labels, unchecked",
