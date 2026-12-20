@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Run a command in the project's GPU container, building the image if needed.
+#
+# Usage:  scripts/in-docker.sh <command> [args...]
+#   e.g.  scripts/in-docker.sh python -m aqt.detect_trial --help
+#
+# Inside the container:
+#   /work      this checkout, read-only
+#   /data      $AQUARIUM_DATA_DIR (default ./data), read-write
+#   /cache/hf  model downloads, kept in $AQUARIUM_DATA_DIR/cache/hf
+#
+# Must be run from a clean git checkout (see require_known_commit); the commit
+# is passed in as $GIT_COMMIT so outputs can record it.
+
+set -euo pipefail
+
+# shellcheck source=scripts/lib/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+load_env
+
+require_tools git docker
+require_known_commit
+
+if (($# == 0)); then
+  echo "usage: $0 <command> [args...]" >&2
+  exit 2
+fi
+
+data_dir="${AQUARIUM_DATA_DIR:-$repo_root/data}"
+mkdir -p "$data_dir/cache/hf"
+
+# The image is named after the git tree of docker/, so it is rebuilt exactly
+# when the Dockerfile or the pinned requirements change.
+image="aquarium-tracker-poc:$(git -C "$repo_root" rev-parse --short=12 HEAD:docker)"
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  echo "building $image" >&2
+  docker build --tag "$image" "$repo_root/docker" >&2
+fi
+
+exec docker run --rm \
+  --device nvidia.com/gpu=all \
+  --shm-size 16g \
+  --user "$(id -u):$(id -g)" \
+  --env GIT_COMMIT="$git_commit" \
+  --env HF_TOKEN="${HF_TOKEN:-}" \
+  --env PYTHONPATH=/work \
+  --volume "$repo_root":/work:ro \
+  --volume "$data_dir":/data \
+  --volume "$data_dir/cache/hf":/cache/hf \
+  "$image" "$@"
