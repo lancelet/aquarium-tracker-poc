@@ -84,7 +84,7 @@ def main():
             for k, obj in enumerate(res["object_ids"].tolist()):
                 if not big[k]:
                     continue
-                segmentation, bbox, area = labels.encode_mask(masks[k])
+                segmentation, bbox, area, centroid = labels.encode_mask(masks[k])
                 x, y, w, h = bbox
                 if in_zone((x, y, x + w, y + h), width, height):
                     continue
@@ -92,7 +92,7 @@ def main():
                 annotations.append({
                     "id": len(annotations) + 1, "image_id": frame_idx + 1,
                     "category_id": label_of[obj] + 1, "track_id": obj + 1,
-                    "bbox": bbox, "segmentation": segmentation, "area": area,
+                    "bbox": bbox, "segmentation": segmentation, "area": area, "centroid": centroid,
                     "score": float(scores[k]), "source": "auto",
                 })
             if frame_idx % 30 == 0:

@@ -1,8 +1,10 @@
-"""Auto-label one chunk of video: text-prompted detector + SAM 2.1 tracking.
+"""Auto-label one chunk of video: text-prompted detector + a SAM tracker.
 
 The detector runs on the first frame and then at a fixed interval. Each
 detection that does not match an animal already being tracked starts a new
-track, which SAM 2.1 segments and follows through the rest of the chunk.
+track, which the tracker segments and follows through the rest of the chunk.
+The tracker is SAM 2.1 (--tracker sam2) or SAM 3's box-prompted tracker
+(--tracker sam3; gated weights, needs HF_TOKEN).
 
 Writes into --out:
   frames/00000.jpg ...   the chunk's frames (SAM 2.1 reads them from disk)
@@ -30,6 +32,72 @@ from aqt.detect_trial import PROMPT_SETS
 from aqt.video import probe, read_frames
 
 SAM2_MODEL = "facebook/sam2.1-hiera-large"
+SAM3_MODEL = "facebook/sam3"
+
+
+class Sam2Tracker:
+    """SAM 2.1 from the official package. Reads frames from a JPEG folder."""
+
+    model_id = SAM2_MODEL
+
+    def __init__(self, frames_dir, count):
+        from sam2.sam2_video_predictor import SAM2VideoPredictor
+
+        self.predictor = SAM2VideoPredictor.from_pretrained(SAM2_MODEL)
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+            # Keep frames and per-object tracking state in system memory: with a
+            # few dozen tracks they do not fit in 24 GB of GPU memory.
+            self.state = self.predictor.init_state(
+                str(frames_dir), offload_video_to_cpu=True, offload_state_to_cpu=True)
+
+    def add_boxes(self, frame_idx, ids, boxes):
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+            for track_id, box in zip(ids, boxes):
+                self.predictor.add_new_points_or_box(self.state, frame_idx=frame_idx, obj_id=track_id, box=box)
+
+    def propagate(self, start, frames):
+        """Yield (frame_idx, track ids, bool masks (N, H, W) on the GPU)."""
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+            for frame_idx, obj_ids, logits in self.predictor.propagate_in_video(
+                    self.state, start_frame_idx=start, max_frame_num_to_track=frames):
+                yield frame_idx, [int(o) for o in obj_ids], logits[:, 0] > 0
+
+
+class Sam3Tracker:
+    """SAM 3's box-prompted video tracker, through transformers."""
+
+    model_id = SAM3_MODEL
+
+    def __init__(self, frames_dir, count):
+        from transformers import Sam3TrackerVideoModel, Sam3TrackerVideoProcessor
+
+        self.model = Sam3TrackerVideoModel.from_pretrained(SAM3_MODEL).to("cuda", dtype=torch.bfloat16).eval()
+        self.processor = Sam3TrackerVideoProcessor.from_pretrained(SAM3_MODEL)
+        frames = [cv2.imread(str(frames_dir / f"{i:05d}.jpg"))[:, :, ::-1] for i in range(count)]
+        self.size = frames[0].shape[:2]
+        self.session = self.processor.init_video_session(
+            video=frames, inference_device="cuda", processing_device="cpu",
+            video_storage_device="cpu", inference_state_device="cpu", dtype=torch.bfloat16)
+
+    def add_boxes(self, frame_idx, ids, boxes):
+        if not ids:
+            return
+        with torch.inference_mode():
+            self.processor.add_inputs_to_inference_session(
+                inference_session=self.session, frame_idx=frame_idx, obj_ids=list(ids),
+                input_boxes=[[[float(v) for v in box] for box in boxes]])
+            self.model(inference_session=self.session, frame_idx=frame_idx)
+
+    def propagate(self, start, frames):
+        with torch.inference_mode():
+            for out in self.model.propagate_in_video_iterator(
+                    self.session, start_frame_idx=start, max_frame_num_to_track=frames):
+                masks = self.processor.post_process_masks(
+                    [out.pred_masks], original_sizes=[list(self.size)], binarize=True)[0]
+                yield out.frame_idx, [int(o) for o in self.session.obj_ids], masks[:, 0].bool()
+
+
+TRACKERS = {"sam2": Sam2Tracker, "sam3": Sam3Tracker}
 
 # Stream overlays (logo bottom left, clock bottom right) as fractions of the
 # frame: x0, y0, x1, y1. Detections centred inside them are dropped.
@@ -63,6 +131,7 @@ def main():
     ap.add_argument("--start", type=float, required=True, help="chunk start in seconds")
     ap.add_argument("--duration", type=float, default=20.0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--tracker", default="sam2", choices=list(TRACKERS))
     ap.add_argument("--detector", default="owlv2", choices=list(DETECTORS))
     ap.add_argument("--prompt-set", default="described", choices=list(PROMPT_SETS))
     ap.add_argument("--grid", type=int, default=2)
@@ -97,56 +166,48 @@ def main():
 
     torch.cuda.reset_peak_memory_stats()
     detector = DETECTORS[args.detector](prompts=PROMPT_SETS[args.prompt_set])
-    from sam2.sam2_video_predictor import SAM2VideoPredictor
-
-    predictor = SAM2VideoPredictor.from_pretrained(SAM2_MODEL)
     started = time.perf_counter()
-    with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-        # Keep frames and per-object tracking state in system memory: with a few
-        # dozen tracks at 4K they do not fit in 24 GB of GPU memory.
-        state = predictor.init_state(str(frames_dir), offload_video_to_cpu=True, offload_state_to_cpu=True)
+    tracker = TRACKERS[args.tracker](frames_dir, count)
 
     tracks = {}       # track_id -> {"label", "score", "born"}
-    # frame -> {track_id: (rle, bbox, area)}. Masks are compressed as they
+    # frame -> {track_id: (rle, bbox, area, centroid)}. Masks are compressed as they
     # arrive: a chunk's worth of raw 4K masks would not fit in memory.
     masks = {}
     detect_seconds = 0.0
     for key in range(0, count, step):
         t0 = time.perf_counter()
-        with torch.autocast("cuda", enabled=False):
-            det = detect_tiled(detector, key_frames.pop(key), n=args.grid)
+        det = detect_tiled(detector, key_frames.pop(key), n=args.grid)
         det["boxes"] = det["boxes"] * args.scale
         detect_seconds += time.perf_counter() - t0
 
         current = masks.get(key, {})
-        current_boxes = np.array([bbox for _, bbox, _ in current.values()], np.float32).reshape(-1, 4)
+        current_boxes = np.array([v[1] for v in current.values()], np.float32).reshape(-1, 4)
         current_boxes[:, 2:] += current_boxes[:, :2]  # x, y, w, h -> x0, y0, x1, y1
 
-        added = 0
-        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-            for box, score, label in zip(det["boxes"], det["scores"], det["labels"]):
-                if score < args.min_score or int(label) not in TRACKED or in_zone(box, width, height):
-                    continue
-                cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-                inside = (len(current_boxes) > 0) and bool(np.any(
-                    (current_boxes[:, 0] <= cx) & (cx <= current_boxes[:, 2])
-                    & (current_boxes[:, 1] <= cy) & (cy <= current_boxes[:, 3])))
-                if inside or np.any(box_iou(box, current_boxes) > 0.3):
-                    continue
-                track_id = len(tracks) + 1
-                tracks[track_id] = {"label": int(label), "score": float(score), "born": key}
-                predictor.add_new_points_or_box(state, frame_idx=key, obj_id=track_id, box=box)
-                current_boxes = np.concatenate([current_boxes, box[None].astype(np.float32)])
-                added += 1
+        new_ids, new_boxes = [], []
+        for box, score, label in zip(det["boxes"], det["scores"], det["labels"]):
+            if score < args.min_score or int(label) not in TRACKED or in_zone(box, width, height):
+                continue
+            cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            inside = (len(current_boxes) > 0) and bool(np.any(
+                (current_boxes[:, 0] <= cx) & (cx <= current_boxes[:, 2])
+                & (current_boxes[:, 1] <= cy) & (cy <= current_boxes[:, 3])))
+            if inside or np.any(box_iou(box, current_boxes) > 0.3):
+                continue
+            track_id = len(tracks) + 1
+            tracks[track_id] = {"label": int(label), "score": float(score), "born": key}
+            new_ids.append(track_id)
+            new_boxes.append(box)
+            current_boxes = np.concatenate([current_boxes, box[None].astype(np.float32)])
+        added = len(new_ids)
+        tracker.add_boxes(key, new_ids, new_boxes)
 
-            if tracks:
-                for frame_idx, obj_ids, logits in predictor.propagate_in_video(
-                        state, start_frame_idx=key, max_frame_num_to_track=step):
-                    binary = logits[:, 0] > 0
-                    big = (binary.flatten(1).sum(1) >= args.min_area).cpu().numpy()
-                    binary = binary.cpu().numpy()
-                    masks[frame_idx] = {int(o): labels.encode_mask(binary[n])
-                                        for n, o in enumerate(obj_ids) if big[n]}
+        if tracks:
+            for frame_idx, ids, binary in tracker.propagate(key, step):
+                big = (binary.flatten(1).sum(1) >= args.min_area).cpu().numpy()
+                binary = binary.cpu().numpy()
+                masks[frame_idx] = {track_id: labels.encode_mask(binary[n])
+                                    for n, track_id in enumerate(ids) if big[n]}
         print(f"frame {key:5d}: {added} new, {len(tracks)} tracks, "
               f"{len(masks.get(min(key + step, count - 1), {}))} visible", flush=True)
     seconds = time.perf_counter() - started
@@ -159,7 +220,7 @@ def main():
             "source_width": info["width"], "source_height": info["height"],
             "labeller": {
                 "detector": detector.settings(), "grid": args.grid, "min_score": args.min_score,
-                "redetect_every_s": args.redetect_every, "tracker": SAM2_MODEL,
+                "redetect_every_s": args.redetect_every, "tracker": tracker.model_id,
                 "exclude_zones": EXCLUDE_ZONES,
             },
         },
@@ -170,11 +231,11 @@ def main():
         "annotations": [],
     }
     for i in range(count):
-        for track_id, (segmentation, bbox, area) in sorted(masks.get(i, {}).items()):
+        for track_id, (segmentation, bbox, area, centroid) in sorted(masks.get(i, {}).items()):
             data["annotations"].append({
                 "id": len(data["annotations"]) + 1, "image_id": i + 1,
                 "category_id": tracks[track_id]["label"] + 1, "track_id": track_id,
-                "bbox": bbox, "segmentation": segmentation, "area": area,
+                "bbox": bbox, "segmentation": segmentation, "area": area, "centroid": centroid,
                 "score": tracks[track_id]["score"], "source": "auto",
             })
     labels.save(out / "labels.json", data)

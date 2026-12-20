@@ -89,7 +89,9 @@ def main():
                 edge = cv2.dilate(small, np.ones((5, 5), np.uint8)) if args.style == "review" else small
                 contours, _ = cv2.findContours(edge, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
                 cv2.drawContours(region, contours, -1, colour, 1 if args.style == "review" else 2, cv2.LINE_AA)
-                trails[ann["track_id"]].append((n, ((x + w / 2) * scale, (y + h / 2) * scale)))
+                cx, cy = ann.get("centroid") or (x + w / 2, y + h / 2)
+                trails[ann["track_id"]].append((n, (cx * scale, cy * scale)))
+                cv2.circle(over, (int(cx * scale), int(cy * scale)), 2, colour, -1, cv2.LINE_AA)
                 text(over, f"{names[ann['category_id']]} {ann['track_id']}",
                      (ox0, max(oy0 - 6, 16)), 0.45, colour, 1)
             for track_id, trail in trails.items():

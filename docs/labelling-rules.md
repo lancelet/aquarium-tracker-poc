@@ -25,6 +25,7 @@ training labels.
 - A bounding box around the visible part.
 - A mask of the visible part only. Hidden parts are not guessed.
 - The class.
+- The centroid of the mask: the approximate centre of mass of the visible part.
 - A track ID, in validation and test clips only. Training frames carry no IDs.
 - `source`: `auto` (from a model) or `human` (checked by a person).
 
