@@ -25,7 +25,7 @@ def probe(path):
     }
 
 
-def read_frames(path, start_s=0.0, duration_s=None, crop=None):
+def read_frames(path, start_s=0.0, duration_s=None, crop=None, max_frames=None):
     """Yield RGB frames (H, W, 3 uint8) from start_s for duration_s seconds.
 
     crop is an optional (x, y, w, h) rectangle in source pixels.
@@ -38,6 +38,8 @@ def read_frames(path, start_s=0.0, duration_s=None, crop=None):
     if crop is not None:
         x, y, width, height = crop
         cmd += ["-vf", f"crop={width}:{height}:{x}:{y}"]
+    if max_frames is not None:
+        cmd += ["-frames:v", str(max_frames)]
     cmd += ["-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     size = width * height * 3
     with subprocess.Popen(cmd, stdout=subprocess.PIPE) as proc:
@@ -52,8 +54,9 @@ def read_frames(path, start_s=0.0, duration_s=None, crop=None):
 
 def read_frame(path, time_s):
     """Return the single RGB frame at time_s."""
-    for frame in read_frames(path, time_s, 0.5):
-        return frame
+    frames = list(read_frames(path, time_s, max_frames=1))
+    if frames:
+        return frames[0]
     raise RuntimeError(f"no frame at {time_s}s in {path}")
 
 

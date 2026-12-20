@@ -1,8 +1,9 @@
 """Trial stage A: compare text-prompted detectors on still frames.
 
-Runs each detector on evenly spaced frames of one clip, on the full frame and
-on 2x2 and 3x3 tile grids, and writes for each combination:
-  <out>/<detector>-<grid>/<frame>.jpg   overlay at the display threshold
+Runs each detector on evenly spaced frames of one clip, for each prompt set,
+prompting mode (classes together or one pass per class) and tile grid, and
+writes for each combination:
+  <out>/<detector>-<prompts>-<mode>-<grid>/<frame>.jpg   overlay at the display threshold
   <out>/detections.json                 every detection above the low threshold
   <out>/summary.tsv                     counts per class and seconds per frame
 
@@ -24,7 +25,13 @@ from aqt.detect import DETECTORS, detect_tiled
 from aqt.draw import draw_boxes
 from aqt.video import probe, read_frame
 
-DISPLAY_THRESHOLD = {"gdino": 0.25, "owlv2": 0.15}
+DISPLAY_THRESHOLD = {"gdino": 0.25, "owlv2": 0.30}
+
+# Text given to the detector for each class in aqt.CLASSES, in that order.
+PROMPT_SETS = {
+    "plain": ["shrimp", "fish", "snail"],
+    "described": ["blue shrimp", "small striped fish", "snail"],
+}
 
 
 def main():
@@ -33,7 +40,8 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--frames", type=int, default=12, help="number of evenly spaced frames")
     ap.add_argument("--detectors", nargs="+", default=list(DETECTORS), choices=list(DETECTORS))
-    ap.add_argument("--grids", nargs="+", type=int, default=[1, 2, 3])
+    ap.add_argument("--grids", nargs="+", type=int, default=[2])
+    ap.add_argument("--prompt-sets", nargs="+", default=list(PROMPT_SETS), choices=list(PROMPT_SETS))
     args = ap.parse_args()
 
     out = Path(args.out)
@@ -47,38 +55,44 @@ def main():
     record = {
         "git_commit": os.environ.get("GIT_COMMIT", "unknown"),
         "video": str(args.video), "video_info": info, "classes": CLASSES,
-        "display_threshold": DISPLAY_THRESHOLD, "runs": [],
+        "display_threshold": DISPLAY_THRESHOLD, "prompt_sets": PROMPT_SETS, "runs": [],
     }
-    rows = ["detector\tgrid\tframe\t" + "\t".join(CLASSES) + "\tseconds"]
+    rows = ["run\tframe\t" + "\t".join(CLASSES) + "\tseconds"]
     for name in args.detectors:
-        torch.cuda.reset_peak_memory_stats()
-        detector = DETECTORS[name]()
-        show = DISPLAY_THRESHOLD[name]
-        for grid in args.grids:
-            run_dir = out / f"{name}-{grid}x{grid}"
-            run_dir.mkdir(exist_ok=True)
-            run = {"detector": name, "settings": detector.settings(), "grid": grid, "frames": []}
-            for index, frame in frames:
-                start = time.perf_counter()
-                det = detect_tiled(detector, frame, n=grid)
-                seconds = time.perf_counter() - start
-                shown = det["scores"] >= show
-                counts = [int(((det["labels"] == k) & shown).sum()) for k in range(len(CLASSES))]
-                rows.append(f"{name}\t{grid}x{grid}\t{index}\t" + "\t".join(map(str, counts)) + f"\t{seconds:.2f}")
-                run["frames"].append({
-                    "frame_index": index,
-                    "boxes": det["boxes"].round(1).tolist(),
-                    "scores": det["scores"].round(4).tolist(),
-                    "labels": det["labels"].tolist(),
-                })
-                overlay = draw_boxes(frame, det, CLASSES, min_score=show)
-                cv2.imwrite(str(run_dir / f"frame-{index:06d}.jpg"), overlay[:, :, ::-1],
-                            [cv2.IMWRITE_JPEG_QUALITY, 88])
-            run["peak_vram_gb"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
-            record["runs"].append(run)
-            print(f"{name} {grid}x{grid}: done, peak VRAM {run['peak_vram_gb']} GB", flush=True)
-        del detector
-        torch.cuda.empty_cache()
+        for prompt_set in args.prompt_sets:
+            # OWLv2 scores prompts independently, so it has only one mode.
+            for separate in ([False, True] if name == "gdino" else [False]):
+                torch.cuda.reset_peak_memory_stats()
+                detector = DETECTORS[name](prompts=PROMPT_SETS[prompt_set], separate=separate)
+                show = DISPLAY_THRESHOLD[name]
+                mode = "separate" if separate else "joint"
+                for grid in args.grids:
+                    label = f"{name}-{prompt_set}-{mode}-{grid}x{grid}"
+                    run_dir = out / label
+                    run_dir.mkdir(exist_ok=True)
+                    run = {"label": label, "detector": name, "settings": detector.settings(),
+                           "grid": grid, "frames": []}
+                    for index, frame in frames:
+                        start = time.perf_counter()
+                        det = detect_tiled(detector, frame, n=grid)
+                        seconds = time.perf_counter() - start
+                        shown = det["scores"] >= show
+                        counts = [int(((det["labels"] == k) & shown).sum()) for k in range(len(CLASSES))]
+                        rows.append(f"{label}\t{index}\t" + "\t".join(map(str, counts)) + f"\t{seconds:.2f}")
+                        run["frames"].append({
+                            "frame_index": index,
+                            "boxes": det["boxes"].round(1).tolist(),
+                            "scores": det["scores"].round(4).tolist(),
+                            "labels": det["labels"].tolist(),
+                        })
+                        overlay = draw_boxes(frame, det, CLASSES, min_score=show)
+                        cv2.imwrite(str(run_dir / f"frame-{index:06d}.jpg"), overlay[:, :, ::-1],
+                                    [cv2.IMWRITE_JPEG_QUALITY, 88])
+                    run["peak_vram_gb"] = round(torch.cuda.max_memory_allocated() / 2**30, 2)
+                    record["runs"].append(run)
+                    print(f"{label}: done, peak VRAM {run['peak_vram_gb']} GB", flush=True)
+                del detector
+                torch.cuda.empty_cache()
 
     (out / "detections.json").write_text(json.dumps(record))
     (out / "summary.tsv").write_text("\n".join(rows) + "\n")

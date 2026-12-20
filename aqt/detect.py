@@ -9,7 +9,7 @@ Every detector returns, per image, a dict of numpy arrays:
 import numpy as np
 import torch
 from PIL import Image
-from torchvision.ops import batched_nms
+from torchvision.ops import batched_nms, nms
 
 from aqt import CLASSES
 
@@ -27,50 +27,68 @@ class GroundingDino:
     model_id = "IDEA-Research/grounding-dino-base"
     batch_size = 4
 
-    def __init__(self, device="cuda", threshold=0.15, text_threshold=0.15):
+    def __init__(self, prompts=None, separate=False, device="cuda", threshold=0.15, text_threshold=0.15):
+        """prompts[k] is the text for class k. With separate=True each class is
+        detected in its own pass, so classes do not compete for a box."""
         from transformers import AutoModelForZeroShotObjectDetection, AutoProcessor
 
         self.device = device
+        self.prompts = list(prompts or CLASSES)
+        self.separate = separate
         self.threshold = threshold
         self.text_threshold = text_threshold
         self.processor = AutoProcessor.from_pretrained(self.model_id)
         self.model = AutoModelForZeroShotObjectDetection.from_pretrained(self.model_id).to(device).eval()
-        self.text = " ".join(f"{c}." for c in CLASSES)
 
     def settings(self):
-        return {"model": self.model_id, "text": self.text,
+        return {"model": self.model_id, "prompts": self.prompts, "separate": self.separate,
                 "threshold": self.threshold, "text_threshold": self.text_threshold}
 
-    @torch.inference_mode()
-    def __call__(self, images):
-        results = []
+    def _run(self, images, text):
+        post_all = []
         for i in range(0, len(images), self.batch_size):
             batch = images[i:i + self.batch_size]
             inputs = self.processor(
                 images=[Image.fromarray(im) for im in batch],
-                text=[self.text] * len(batch), return_tensors="pt",
+                text=[text] * len(batch), return_tensors="pt",
             ).to(self.device)
             outputs = self.model(**inputs)
-            post = self.processor.post_process_grounded_object_detection(
+            post_all += self.processor.post_process_grounded_object_detection(
                 outputs, inputs.input_ids,
                 threshold=self.threshold, text_threshold=self.text_threshold,
                 target_sizes=[im.shape[:2] for im in batch],
             )
-            for res in post:
-                names = res.get("text_labels", res.get("labels"))
-                # A box can come back with a merged phrase such as "shrimp fish";
-                # keep only boxes that name exactly one class.
-                keep, labels = [], []
-                for j, name in enumerate(names):
-                    hits = [k for k, c in enumerate(CLASSES) if c in str(name).split()]
-                    if len(hits) == 1:
-                        keep.append(j)
-                        labels.append(hits[0])
-                results.append({
-                    "boxes": res["boxes"][keep].float().cpu().numpy(),
-                    "scores": res["scores"][keep].float().cpu().numpy(),
-                    "labels": np.array(labels, np.int64),
-                })
+        return post_all
+
+    @torch.inference_mode()
+    def __call__(self, images):
+        if self.separate:
+            results = [[] for _ in images]
+            for k, prompt in enumerate(self.prompts):
+                for n, res in enumerate(self._run(images, f"{prompt}.")):
+                    results[n].append({
+                        "boxes": res["boxes"].float().cpu().numpy(),
+                        "scores": res["scores"].float().cpu().numpy(),
+                        "labels": np.full(len(res["boxes"]), k, np.int64),
+                    })
+            return [{key: np.concatenate([r[key] for r in rs]) for key in ("boxes", "scores", "labels")}
+                    for rs in results]
+        results = []
+        for res in self._run(images, " ".join(f"{p}." for p in self.prompts)):
+            # A box can come back with a merged or partial phrase; keep only
+            # boxes whose phrase points at exactly one class.
+            keep, labels = [], []
+            for j, name in enumerate(res["text_labels"]):
+                words = set(str(name).split())
+                hits = [k for k, p in enumerate(self.prompts) if words and words <= set(p.split())]
+                if len(hits) == 1:
+                    keep.append(j)
+                    labels.append(hits[0])
+            results.append({
+                "boxes": res["boxes"][keep].float().cpu().numpy(),
+                "scores": res["scores"][keep].float().cpu().numpy(),
+                "labels": np.array(labels, np.int64),
+            })
         return results
 
 
@@ -79,14 +97,18 @@ class Owlv2:
     model_id = "google/owlv2-large-patch14-ensemble"
     batch_size = 2
 
-    def __init__(self, device="cuda", threshold=0.08):
+    def __init__(self, prompts=None, separate=False, device="cuda", threshold=0.08):
+        """prompts[k] is the text for class k. OWLv2 scores each prompt
+        independently, so `separate` changes nothing and is accepted only to
+        match GroundingDino."""
         from transformers import Owlv2ForObjectDetection, Owlv2Processor
 
         self.device = device
+        self.prompts = list(prompts or CLASSES)
         self.threshold = threshold
         self.processor = Owlv2Processor.from_pretrained(self.model_id)
         self.model = Owlv2ForObjectDetection.from_pretrained(self.model_id).to(device).eval()
-        self.texts = [f"a photo of a {c}" for c in CLASSES]
+        self.texts = [f"a photo of a {p}" for p in self.prompts]
 
     def settings(self):
         return {"model": self.model_id, "texts": self.texts, "threshold": self.threshold}
@@ -130,7 +152,7 @@ def tile_grid(width, height, n, overlap=0.2):
     return [(x, y, x + tw, y + th) for y in ys for x in xs]
 
 
-def detect_tiled(detector, image, n=1, overlap=0.2, max_area_frac=0.05, nms_iou=0.5):
+def detect_tiled(detector, image, n=1, overlap=0.2, max_area_frac=0.05, nms_iou=0.5, cross_class_iou=0.6):
     """Run detector on an n x n grid of tiles and merge into full-image detections.
 
     Dropped: boxes larger than max_area_frac of the full image (an animal is
@@ -169,4 +191,7 @@ def detect_tiled(detector, image, n=1, overlap=0.2, max_area_frac=0.05, nms_iou=
         return _empty()
     keep = batched_nms(torch.from_numpy(boxes), torch.from_numpy(scores),
                        torch.from_numpy(labels), nms_iou).numpy()
+    boxes, scores, labels = boxes[keep], scores[keep], labels[keep]
+    # One animal can be claimed by two classes; keep the more confident claim.
+    keep = nms(torch.from_numpy(boxes), torch.from_numpy(scores), cross_class_iou).numpy()
     return {"boxes": boxes[keep], "scores": scores[keep], "labels": labels[keep]}
