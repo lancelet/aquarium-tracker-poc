@@ -53,6 +53,7 @@ exec docker run --rm --init \
   --env GIT_COMMIT="$git_commit" \
   --env HF_TOKEN="$hf_token" \
   --env PYTHONPATH=/work \
+  --env PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   --volume "$repo_root":/work:ro \
   --volume "$data_dir":/data \
   --volume "$data_dir/cache/hf":/cache/hf \

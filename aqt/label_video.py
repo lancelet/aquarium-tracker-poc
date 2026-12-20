@@ -94,7 +94,9 @@ def main():
     predictor = SAM2VideoPredictor.from_pretrained(SAM2_MODEL)
     started = time.perf_counter()
     with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
-        state = predictor.init_state(str(frames_dir), offload_video_to_cpu=True)
+        # Keep frames and per-object tracking state in system memory: with a few
+        # dozen tracks at 4K they do not fit in 24 GB of GPU memory.
+        state = predictor.init_state(str(frames_dir), offload_video_to_cpu=True, offload_state_to_cpu=True)
 
     step = max(1, round(args.redetect_every * fps))
     tracks = {}       # track_id -> {"label", "score", "born"}
