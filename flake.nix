@@ -19,7 +19,7 @@
     in
     {
       devShells = forAllSystems (pkgs: {
-        default = pkgs.mkShellNoCC {
+        default = pkgs.mkShell {
           # Keep in sync with the require_tools call in scripts/fetch-footage.sh.
           packages = with pkgs; [
             bash
@@ -29,6 +29,13 @@
             git
             jq
             yt-dlp
+
+            # For the marking app in mark/.
+            cargo
+            rustc
+            rustfmt
+            clippy
+            libiconv
 
             # Development aids, not needed by the scripts themselves.
             nixfmt
