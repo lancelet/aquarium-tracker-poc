@@ -131,6 +131,8 @@ def main():
     ap.add_argument("--start", type=float, required=True, help="chunk start in seconds")
     ap.add_argument("--duration", type=float, default=20.0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--detections", help="reviewed key-frame detections (accepted.json from "
+                    "aqt.candidates); the detector is then not run")
     ap.add_argument("--tracker", default="sam2", choices=list(TRACKERS))
     ap.add_argument("--detector", default="owlv2", choices=list(DETECTORS))
     ap.add_argument("--prompt-set", default="described", choices=list(PROMPT_SETS))
@@ -151,13 +153,19 @@ def main():
     fps = info["fps"]
     width, height = round(info["width"] * args.scale), round(info["height"] * args.scale)
     step = max(1, round(args.redetect_every * fps))
+    reviewed = None
+    if args.detections:
+        reviewed = json.loads(Path(args.detections).read_text())
+        if (reviewed["info"]["start_s"], reviewed["info"]["duration_s"]) != (args.start, args.duration):
+            raise SystemExit("--detections were made for a different chunk")
+        reviewed = {key["frame"]: key["detections"] for key in reviewed["keys"]}
 
     # SAM 2.1 loads a chunk from a folder of numbered JPEGs. Frames the
     # detector will see are also kept at full resolution.
     count = 0
     key_frames = {}
     for frame in read_frames(args.video, args.start, args.duration):
-        if count % step == 0:
+        if reviewed is None and count % step == 0:
             key_frames[count] = frame.copy()
         small = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
         cv2.imwrite(str(frames_dir / f"{count:05d}.jpg"), small[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
@@ -165,8 +173,11 @@ def main():
     print(f"extracted {count} frames at {width}x{height}", flush=True)
 
     torch.cuda.reset_peak_memory_stats()
-    texts, class_of = split_prompts(args.prompt_set)
-    detector = DETECTORS[args.detector](prompts=texts)
+    detector = None
+    if reviewed is None:
+        texts, class_of = split_prompts(args.prompt_set)
+        detector = DETECTORS[args.detector](prompts=texts)
+    min_score = args.min_score if reviewed is None else 0.0
     started = time.perf_counter()
     tracker = TRACKERS[args.tracker](frames_dir, count)
 
@@ -175,9 +186,16 @@ def main():
     # arrive: a chunk's worth of raw 4K masks would not fit in memory.
     masks = {}
     detect_seconds = 0.0
-    for key in range(0, count, step):
+    key_indices = sorted(k for k in reviewed if k < count) if reviewed is not None else list(range(0, count, step))
+    for key, next_key in zip(key_indices, key_indices[1:] + [count]):
+        step = next_key - key
         t0 = time.perf_counter()
-        det = detect_tiled(detector, key_frames.pop(key), n=args.grid, class_of=class_of)
+        if reviewed is None:
+            det = detect_tiled(detector, key_frames.pop(key), n=args.grid, class_of=class_of)
+        else:
+            det = {"boxes": np.array([d["box"] for d in reviewed[key]], np.float32).reshape(-1, 4),
+                   "scores": np.array([d["score"] for d in reviewed[key]], np.float32),
+                   "labels": np.array([d["label"] for d in reviewed[key]], np.int64)}
         det["boxes"] = det["boxes"] * args.scale
         detect_seconds += time.perf_counter() - t0
 
@@ -187,7 +205,7 @@ def main():
 
         new_ids, new_boxes = [], []
         for box, score, label in zip(det["boxes"], det["scores"], det["labels"]):
-            if score < args.min_score or int(label) not in TRACKED or in_zone(box, width, height):
+            if score < min_score or int(label) not in TRACKED or in_zone(box, width, height):
                 continue
             cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
             inside = (len(current_boxes) > 0) and bool(np.any(
@@ -220,7 +238,10 @@ def main():
             "fps": fps, "width": width, "height": height,
             "source_width": info["width"], "source_height": info["height"],
             "labeller": {
-                "detector": detector.settings(), "prompt_set": PROMPT_SETS[args.prompt_set], "grid": args.grid, "min_score": args.min_score,
+                "detections": args.detections,
+                "detector": detector.settings() if detector else None,
+                "prompt_set": PROMPT_SETS[args.prompt_set] if detector else None,
+                "grid": args.grid, "min_score": min_score,
                 "redetect_every_s": args.redetect_every, "tracker": tracker.model_id,
                 "exclude_zones": EXCLUDE_ZONES,
             },

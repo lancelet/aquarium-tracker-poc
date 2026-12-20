@@ -34,6 +34,28 @@ ROWS = 6         # tracks per sheet
 MARGIN = 150     # width of the text column
 
 
+def compose(out, rows, crops, lines_of, key_of, samples=SAMPLES):
+    """Write sheets of ROWS rows. crops[(key, slot)] = (raw, marked) tiles; a
+    row with fewer than `samples` moments leaves the rest blank."""
+    for n in range(0, len(rows), ROWS):
+        part = rows[n:n + ROWS]
+        sheet = np.full((len(part) * (TILE + 4), MARGIN + 2 * samples * TILE + 12, 3), 30, np.uint8)
+        for r, row in enumerate(part):
+            top = r * (TILE + 4)
+            for k, line in enumerate(lines_of(row)):
+                cv2.putText(sheet, line, (6, top + 30 + 28 * k), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.6 if k == 0 else 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+            for slot in range(samples):
+                if (key_of(row), slot) not in crops:
+                    continue
+                raw, marked = crops[(key_of(row), slot)]
+                left = MARGIN + slot * TILE
+                sheet[top:top + TILE, left:left + TILE] = raw
+                left += samples * TILE + 12
+                sheet[top:top + TILE, left:left + TILE] = marked
+        cv2.imwrite(str(out / f"sheet-{n // ROWS + 1:02d}.jpg"), sheet[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 90])
+
+
 def sheets(args):
     data = labels.load(args.labels)
     info = data["info"]
@@ -78,23 +100,9 @@ def sheets(args):
             outlined[ring > 0] = (255, 255, 0)
             crops[(track_id, slot)] = (raw, outlined)
 
-    for n in range(0, len(summary), ROWS):
-        rows = summary[n:n + ROWS]
-        sheet = np.full((len(rows) * (TILE + 4), MARGIN + 2 * SAMPLES * TILE + 12, 3), 30, np.uint8)
-        for r, row in enumerate(rows):
-            top = r * (TILE + 4)
-            lines = [f"track {row['track_id']}", row["detector_class"], f"score {row['score']}",
-                     f"{row['frames']} frames", f"moved {row['moved_px']}px"]
-            for k, line in enumerate(lines):
-                cv2.putText(sheet, line, (6, top + 30 + 28 * k), cv2.FONT_HERSHEY_SIMPLEX,
-                            0.6 if k == 0 else 0.5, (255, 255, 255), 1, cv2.LINE_AA)
-            for slot in range(SAMPLES):
-                raw, outlined = crops[(row["track_id"], slot)]
-                left = MARGIN + slot * TILE
-                sheet[top:top + TILE, left:left + TILE] = raw
-                left += SAMPLES * TILE + 12
-                sheet[top:top + TILE, left:left + TILE] = outlined
-        cv2.imwrite(str(out / f"sheet-{n // ROWS + 1:02d}.jpg"), sheet[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 90])
+    compose(out, summary, crops, lambda row: [
+        f"track {row['track_id']}", row["detector_class"], f"score {row['score']}",
+        f"{row['frames']} frames", f"moved {row['moved_px']}px"], lambda row: row["track_id"])
     (out / "tracks.json").write_text(json.dumps(summary, indent=1))
     print(f"{len(summary)} tracks on {-(-len(summary) // ROWS)} sheets in {out}")
 
