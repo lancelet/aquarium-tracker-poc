@@ -105,7 +105,7 @@ class Session:
     def prompt(self, frame, track, **kwargs):
         with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
             _, obj_ids, logits = self.predictor.add_new_points_or_box(
-                self.state, frame_idx=frame, obj_id=track, clear_old_points=False, **kwargs)
+                self.state, frame_idx=frame, obj_id=track, clear_old_points="box" in kwargs, **kwargs)
         self.store(frame, obj_ids, logits)
 
     def load_initial(self, path):
