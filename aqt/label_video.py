@@ -1,0 +1,182 @@
+"""Auto-label one chunk of video: text-prompted detector + SAM 2.1 tracking.
+
+The detector runs on the first frame and then at a fixed interval. Each
+detection that does not match an animal already being tracked starts a new
+track, which SAM 2.1 segments and follows through the rest of the chunk.
+
+Writes into --out:
+  frames/00000.jpg ...   the chunk's frames (SAM 2.1 reads them from disk)
+  labels.json            boxes, masks and track IDs (see aqt/labels.py)
+  stats.json             speed and peak GPU memory
+
+Usage (inside the container):
+  python -m aqt.label_video --video /data/raw/shrimp-stream-a.mkv \\
+      --start 120 --duration 20 --out /data/trials/video/a-120
+"""
+
+import argparse
+import json
+import os
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import torch
+
+from aqt import CLASSES, labels
+from aqt.detect import DETECTORS, detect_tiled
+from aqt.detect_trial import PROMPT_SETS
+from aqt.video import probe, read_frames
+
+SAM2_MODEL = "facebook/sam2.1-hiera-large"
+
+# Stream overlays (logo bottom left, clock bottom right) as fractions of the
+# frame: x0, y0, x1, y1. Detections centred inside them are dropped.
+EXCLUDE_ZONES = [(0.0, 0.88, 0.14, 1.0), (0.88, 0.92, 1.0, 1.0)]
+
+# Only these classes are tracked; snails are detected for flagging only.
+TRACKED = [CLASSES.index("shrimp"), CLASSES.index("fish")]
+
+
+def box_iou(box, boxes):
+    if len(boxes) == 0:
+        return np.zeros((0,), np.float32)
+    x0 = np.maximum(box[0], boxes[:, 0])
+    y0 = np.maximum(box[1], boxes[:, 1])
+    x1 = np.minimum(box[2], boxes[:, 2])
+    y1 = np.minimum(box[3], boxes[:, 3])
+    inter = np.clip(x1 - x0, 0, None) * np.clip(y1 - y0, 0, None)
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    return inter / (area + areas - inter + 1e-6)
+
+
+def in_zone(box, width, height):
+    cx, cy = (box[0] + box[2]) / 2 / width, (box[1] + box[3]) / 2 / height
+    return any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in EXCLUDE_ZONES)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--video", required=True)
+    ap.add_argument("--start", type=float, required=True, help="chunk start in seconds")
+    ap.add_argument("--duration", type=float, default=20.0)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--detector", default="owlv2", choices=list(DETECTORS))
+    ap.add_argument("--prompt-set", default="described", choices=list(PROMPT_SETS))
+    ap.add_argument("--grid", type=int, default=2)
+    ap.add_argument("--min-score", type=float, default=0.30)
+    ap.add_argument("--redetect-every", type=float, default=1.0, help="seconds between detector runs")
+    ap.add_argument("--min-area", type=int, default=30, help="masks smaller than this (px) are dropped")
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    frames_dir = out / "frames"
+    frames_dir.mkdir(parents=True, exist_ok=True)
+    info = probe(args.video)
+    width, height, fps = info["width"], info["height"], info["fps"]
+
+    # SAM 2.1 loads a chunk from a folder of numbered JPEGs.
+    count = 0
+    for frame in read_frames(args.video, args.start, args.duration):
+        cv2.imwrite(str(frames_dir / f"{count:05d}.jpg"), frame[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
+        count += 1
+    print(f"extracted {count} frames", flush=True)
+
+    def load_frame(i):
+        return cv2.imread(str(frames_dir / f"{i:05d}.jpg"))[:, :, ::-1]
+
+    torch.cuda.reset_peak_memory_stats()
+    detector = DETECTORS[args.detector](prompts=PROMPT_SETS[args.prompt_set])
+    from sam2.sam2_video_predictor import SAM2VideoPredictor
+
+    predictor = SAM2VideoPredictor.from_pretrained(SAM2_MODEL)
+    started = time.perf_counter()
+    with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+        state = predictor.init_state(str(frames_dir), offload_video_to_cpu=True)
+
+    step = max(1, round(args.redetect_every * fps))
+    tracks = {}       # track_id -> {"label", "score", "born"}
+    masks = {}        # frame -> {track_id: bool mask}
+    detect_seconds = 0.0
+    for key in range(0, count, step):
+        t0 = time.perf_counter()
+        with torch.autocast("cuda", enabled=False):
+            det = detect_tiled(detector, load_frame(key), n=args.grid)
+        detect_seconds += time.perf_counter() - t0
+
+        current = masks.get(key, {})
+        current_boxes = np.array(
+            [cv2.boundingRect(m.astype(np.uint8)) for m in current.values()], np.float32
+        ).reshape(-1, 4)
+        current_boxes[:, 2:] += current_boxes[:, :2]  # x, y, w, h -> x0, y0, x1, y1
+
+        added = 0
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.bfloat16):
+            for box, score, label in zip(det["boxes"], det["scores"], det["labels"]):
+                if score < args.min_score or int(label) not in TRACKED or in_zone(box, width, height):
+                    continue
+                cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+                inside = (len(current_boxes) > 0) and bool(np.any(
+                    (current_boxes[:, 0] <= cx) & (cx <= current_boxes[:, 2])
+                    & (current_boxes[:, 1] <= cy) & (cy <= current_boxes[:, 3])))
+                if inside or np.any(box_iou(box, current_boxes) > 0.3):
+                    continue
+                track_id = len(tracks) + 1
+                tracks[track_id] = {"label": int(label), "score": float(score), "born": key}
+                predictor.add_new_points_or_box(state, frame_idx=key, obj_id=track_id, box=box)
+                current_boxes = np.concatenate([current_boxes, box[None].astype(np.float32)])
+                added += 1
+
+            if tracks:
+                for frame_idx, obj_ids, logits in predictor.propagate_in_video(
+                        state, start_frame_idx=key, max_frame_num_to_track=step):
+                    binary = (logits[:, 0] > 0).cpu().numpy()
+                    masks[frame_idx] = {int(o): binary[n] for n, o in enumerate(obj_ids)
+                                        if binary[n].sum() >= args.min_area}
+        print(f"frame {key:5d}: {added} new, {len(tracks)} tracks, "
+              f"{len(masks.get(min(key + step, count - 1), {}))} visible", flush=True)
+    seconds = time.perf_counter() - started
+
+    data = {
+        "info": {
+            "git_commit": os.environ.get("GIT_COMMIT", "unknown"),
+            "video": str(args.video), "start_s": args.start, "duration_s": args.duration,
+            "fps": fps, "width": width, "height": height,
+            "labeller": {
+                "detector": detector.settings(), "grid": args.grid, "min_score": args.min_score,
+                "redetect_every_s": args.redetect_every, "tracker": SAM2_MODEL,
+                "exclude_zones": EXCLUDE_ZONES,
+            },
+        },
+        "categories": labels.categories(),
+        "images": [{"id": i + 1, "frame_index": round(args.start * fps) + i,
+                    "time_s": args.start + i / fps, "width": width, "height": height}
+                   for i in range(count)],
+        "annotations": [],
+    }
+    for i in range(count):
+        for track_id, mask in sorted(masks.get(i, {}).items()):
+            segmentation, bbox, area = labels.encode_mask(mask)
+            data["annotations"].append({
+                "id": len(data["annotations"]) + 1, "image_id": i + 1,
+                "category_id": tracks[track_id]["label"] + 1, "track_id": track_id,
+                "bbox": bbox, "segmentation": segmentation, "area": area,
+                "score": tracks[track_id]["score"], "source": "auto",
+            })
+    labels.save(out / "labels.json", data)
+
+    stats = {
+        "frames": count, "tracks": len(tracks),
+        "seconds_total": round(seconds, 1), "seconds_detector": round(detect_seconds, 1),
+        "frames_per_second": round(count / seconds, 2),
+        "peak_vram_gb": round(torch.cuda.max_memory_allocated() / 2**30, 2),
+        "mean_visible_per_frame": round(len(data["annotations"]) / max(count, 1), 1),
+    }
+    (out / "stats.json").write_text(json.dumps(stats, indent=2))
+    print(json.dumps(stats), flush=True)
+
+
+if __name__ == "__main__":
+    main()
