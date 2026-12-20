@@ -36,7 +36,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--model", default="facebook/sam3")
     ap.add_argument("--prompt-set", default="plain", choices=list(PROMPT_SETS))
-    ap.add_argument("--min-area", type=int, default=30, help="masks smaller than this (px) are dropped")
+    ap.add_argument("--scale", type=float, default=0.5,
+                    help="frame and label resolution as a fraction of the source. Full 4K masks "
+                         "for a few dozen animals do not fit in 24 GB of GPU memory.")
+    ap.add_argument("--min-area", type=int, default=10, help="masks smaller than this (label px) are dropped")
     args = ap.parse_args()
 
     from transformers import Sam3VideoModel, Sam3VideoProcessor
@@ -45,14 +48,16 @@ def main():
     frames_dir = out / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     info = probe(args.video)
-    width, height, fps = info["width"], info["height"], info["fps"]
+    fps = info["fps"]
+    width, height = round(info["width"] * args.scale), round(info["height"] * args.scale)
 
     frames = []
     for frame in read_frames(args.video, args.start, args.duration):
-        cv2.imwrite(str(frames_dir / f"{len(frames):05d}.jpg"), frame[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
-        frames.append(frame.copy())
+        small = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(frames_dir / f"{len(frames):05d}.jpg"), small[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
+        frames.append(small)
     count = len(frames)
-    print(f"extracted {count} frames", flush=True)
+    print(f"extracted {count} frames at {width}x{height}", flush=True)
 
     prompts = {PROMPT_SETS[args.prompt_set][k]: k for k in TRACKED}
     torch.cuda.reset_peak_memory_stats()
@@ -99,6 +104,7 @@ def main():
             "git_commit": os.environ.get("GIT_COMMIT", "unknown"),
             "video": str(args.video), "start_s": args.start, "duration_s": args.duration,
             "fps": fps, "width": width, "height": height,
+            "source_width": info["width"], "source_height": info["height"],
             "labeller": {"model": args.model, "prompts": {CLASSES[k]: text for text, k in prompts.items()},
                          "exclude_zones": EXCLUDE_ZONES},
         },

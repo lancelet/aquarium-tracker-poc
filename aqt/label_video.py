@@ -68,24 +68,32 @@ def main():
     ap.add_argument("--grid", type=int, default=2)
     ap.add_argument("--min-score", type=float, default=0.30)
     ap.add_argument("--redetect-every", type=float, default=1.0, help="seconds between detector runs")
-    ap.add_argument("--min-area", type=int, default=30, help="masks smaller than this (px) are dropped")
+    ap.add_argument("--scale", type=float, default=0.5,
+                    help="tracking and label resolution as a fraction of the source; the detector "
+                         "always sees full-resolution frames. Full 4K masks for a few dozen "
+                         "animals do not fit in 24 GB of GPU memory.")
+    ap.add_argument("--min-area", type=int, default=10, help="masks smaller than this (label px) are dropped")
     args = ap.parse_args()
 
     out = Path(args.out)
     frames_dir = out / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     info = probe(args.video)
-    width, height, fps = info["width"], info["height"], info["fps"]
+    fps = info["fps"]
+    width, height = round(info["width"] * args.scale), round(info["height"] * args.scale)
+    step = max(1, round(args.redetect_every * fps))
 
-    # SAM 2.1 loads a chunk from a folder of numbered JPEGs.
+    # SAM 2.1 loads a chunk from a folder of numbered JPEGs. Frames the
+    # detector will see are also kept at full resolution.
     count = 0
+    key_frames = {}
     for frame in read_frames(args.video, args.start, args.duration):
-        cv2.imwrite(str(frames_dir / f"{count:05d}.jpg"), frame[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
+        if count % step == 0:
+            key_frames[count] = frame.copy()
+        small = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
+        cv2.imwrite(str(frames_dir / f"{count:05d}.jpg"), small[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
         count += 1
-    print(f"extracted {count} frames", flush=True)
-
-    def load_frame(i):
-        return cv2.imread(str(frames_dir / f"{i:05d}.jpg"))[:, :, ::-1]
+    print(f"extracted {count} frames at {width}x{height}", flush=True)
 
     torch.cuda.reset_peak_memory_stats()
     detector = DETECTORS[args.detector](prompts=PROMPT_SETS[args.prompt_set])
@@ -98,7 +106,6 @@ def main():
         # dozen tracks at 4K they do not fit in 24 GB of GPU memory.
         state = predictor.init_state(str(frames_dir), offload_video_to_cpu=True, offload_state_to_cpu=True)
 
-    step = max(1, round(args.redetect_every * fps))
     tracks = {}       # track_id -> {"label", "score", "born"}
     # frame -> {track_id: (rle, bbox, area)}. Masks are compressed as they
     # arrive: a chunk's worth of raw 4K masks would not fit in memory.
@@ -107,7 +114,8 @@ def main():
     for key in range(0, count, step):
         t0 = time.perf_counter()
         with torch.autocast("cuda", enabled=False):
-            det = detect_tiled(detector, load_frame(key), n=args.grid)
+            det = detect_tiled(detector, key_frames.pop(key), n=args.grid)
+        det["boxes"] = det["boxes"] * args.scale
         detect_seconds += time.perf_counter() - t0
 
         current = masks.get(key, {})
@@ -148,6 +156,7 @@ def main():
             "git_commit": os.environ.get("GIT_COMMIT", "unknown"),
             "video": str(args.video), "start_s": args.start, "duration_s": args.duration,
             "fps": fps, "width": width, "height": height,
+            "source_width": info["width"], "source_height": info["height"],
             "labeller": {
                 "detector": detector.settings(), "grid": args.grid, "min_score": args.min_score,
                 "redetect_every_s": args.redetect_every, "tracker": SAM2_MODEL,
