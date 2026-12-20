@@ -28,7 +28,7 @@ import torch
 
 from aqt import CLASSES, labels
 from aqt.detect import DETECTORS, detect_tiled
-from aqt.detect_trial import PROMPT_SETS
+from aqt.detect_trial import PROMPT_SETS, split_prompts
 from aqt.video import probe, read_frames
 
 SAM2_MODEL = "facebook/sam2.1-hiera-large"
@@ -165,7 +165,8 @@ def main():
     print(f"extracted {count} frames at {width}x{height}", flush=True)
 
     torch.cuda.reset_peak_memory_stats()
-    detector = DETECTORS[args.detector](prompts=PROMPT_SETS[args.prompt_set])
+    texts, class_of = split_prompts(args.prompt_set)
+    detector = DETECTORS[args.detector](prompts=texts)
     started = time.perf_counter()
     tracker = TRACKERS[args.tracker](frames_dir, count)
 
@@ -176,7 +177,7 @@ def main():
     detect_seconds = 0.0
     for key in range(0, count, step):
         t0 = time.perf_counter()
-        det = detect_tiled(detector, key_frames.pop(key), n=args.grid)
+        det = detect_tiled(detector, key_frames.pop(key), n=args.grid, class_of=class_of)
         det["boxes"] = det["boxes"] * args.scale
         detect_seconds += time.perf_counter() - t0
 
@@ -219,7 +220,7 @@ def main():
             "fps": fps, "width": width, "height": height,
             "source_width": info["width"], "source_height": info["height"],
             "labeller": {
-                "detector": detector.settings(), "grid": args.grid, "min_score": args.min_score,
+                "detector": detector.settings(), "prompt_set": PROMPT_SETS[args.prompt_set], "grid": args.grid, "min_score": args.min_score,
                 "redetect_every_s": args.redetect_every, "tracker": tracker.model_id,
                 "exclude_zones": EXCLUDE_ZONES,
             },

@@ -35,7 +35,7 @@ def main():
     ap.add_argument("--duration", type=float, default=20.0)
     ap.add_argument("--out", required=True)
     ap.add_argument("--model", default="facebook/sam3")
-    ap.add_argument("--prompt-set", default="plain", choices=list(PROMPT_SETS))
+    ap.add_argument("--prompt-set", default="plain", choices=["plain", "described"])
     ap.add_argument("--scale", type=float, default=0.5,
                     help="frame and label resolution as a fraction of the source. Full 4K masks "
                          "for a few dozen animals do not fit in 24 GB of GPU memory.")
@@ -59,7 +59,7 @@ def main():
     count = len(frames)
     print(f"extracted {count} frames at {width}x{height}", flush=True)
 
-    prompts = {PROMPT_SETS[args.prompt_set][k]: k for k in TRACKED}
+    prompts = {PROMPT_SETS[args.prompt_set][k][0]: k for k in TRACKED}
     torch.cuda.reset_peak_memory_stats()
     model = Sam3VideoModel.from_pretrained(args.model).to("cuda", dtype=torch.bfloat16).eval()
     processor = Sam3VideoProcessor.from_pretrained(args.model)

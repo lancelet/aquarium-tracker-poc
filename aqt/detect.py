@@ -152,12 +152,16 @@ def tile_grid(width, height, n, overlap=0.2):
     return [(x, y, x + tw, y + th) for y in ys for x in xs]
 
 
-def detect_tiled(detector, image, n=1, overlap=0.2, max_area_frac=0.05, nms_iou=0.5, cross_class_iou=0.6):
+def detect_tiled(detector, image, n=1, overlap=0.2, max_area_frac=0.05, nms_iou=0.5, cross_class_iou=0.6,
+                 class_of=None):
     """Run detector on an n x n grid of tiles and merge into full-image detections.
 
     Dropped: boxes larger than max_area_frac of the full image (an animal is
     never that large; these are scene-level boxes), and boxes cut by an inner
     tile edge (the overlapping neighbour tile sees that animal whole).
+
+    class_of maps the detector's prompt index to a class index, for prompt
+    sets with several texts per class.
     """
     height, width = image.shape[:2]
     tiles = tile_grid(width, height, n, overlap)
@@ -184,6 +188,8 @@ def detect_tiled(detector, image, n=1, overlap=0.2, max_area_frac=0.05, nms_iou=
     if not boxes:
         return _empty()
     boxes, scores, labels = np.concatenate(boxes), np.concatenate(scores), np.concatenate(labels)
+    if class_of is not None:
+        labels = np.asarray(class_of)[labels]
     area = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
     ok = (area > 0) & (area <= max_area_frac * width * height)
     boxes, scores, labels = boxes[ok], scores[ok], labels[ok]

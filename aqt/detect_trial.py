@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 import cv2
+import numpy as np
 import torch
 
 from aqt import CLASSES
@@ -27,11 +28,23 @@ from aqt.video import probe, read_frame
 
 DISPLAY_THRESHOLD = {"gdino": 0.25, "owlv2": 0.30}
 
-# Text given to the detector for each class in aqt.CLASSES, in that order.
+# Texts given to the detector, each with the class its detections count as.
+# "wide" casts a wide net: it is meant to find every animal, including ones of
+# an unexpected colour, and leaves the class as a first guess that a later
+# review corrects (see aqt/review.py).
 PROMPT_SETS = {
-    "plain": ["shrimp", "fish", "snail"],
-    "described": ["blue shrimp", "small striped fish", "snail"],
+    "plain": [("shrimp", "shrimp"), ("fish", "fish"), ("snail", "snail")],
+    "described": [("blue shrimp", "shrimp"), ("small striped fish", "fish"), ("snail", "snail")],
+    "wide": [("blue shrimp", "shrimp"), ("orange shrimp", "shrimp"), ("red shrimp", "shrimp"),
+             ("dark shrimp", "shrimp"), ("shrimp", "shrimp"),
+             ("small striped fish", "fish"), ("fish", "fish"), ("snail", "snail")],
 }
+
+
+def split_prompts(name):
+    """Return (texts, class_of): class_of[i] is the aqt.CLASSES index for texts[i]."""
+    texts = [text for text, _ in PROMPT_SETS[name]]
+    return texts, np.array([CLASSES.index(cls) for _, cls in PROMPT_SETS[name]], np.int64)
 
 
 def main():
@@ -63,7 +76,8 @@ def main():
             # OWLv2 scores prompts independently, so it has only one mode.
             for separate in ([False, True] if name == "gdino" else [False]):
                 torch.cuda.reset_peak_memory_stats()
-                detector = DETECTORS[name](prompts=PROMPT_SETS[prompt_set], separate=separate)
+                texts, class_of = split_prompts(prompt_set)
+                detector = DETECTORS[name](prompts=texts, separate=separate)
                 show = DISPLAY_THRESHOLD[name]
                 mode = "separate" if separate else "joint"
                 for grid in args.grids:
@@ -74,7 +88,7 @@ def main():
                            "grid": grid, "frames": []}
                     for index, frame in frames:
                         start = time.perf_counter()
-                        det = detect_tiled(detector, frame, n=grid)
+                        det = detect_tiled(detector, frame, n=grid, class_of=class_of)
                         seconds = time.perf_counter() - start
                         shown = det["scores"] >= show
                         counts = [int(((det["labels"] == k) & shown).sum()) for k in range(len(CLASSES))]
