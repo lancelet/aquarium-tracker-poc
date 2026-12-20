@@ -29,6 +29,14 @@ fi
 data_dir="${AQUARIUM_DATA_DIR:-$repo_root/data}"
 mkdir -p "$data_dir/cache/hf"
 
+# An unfilled placeholder would be sent as a bad token and break even public
+# downloads, so only pass on something that looks like a real token.
+hf_token="${HF_TOKEN:-}"
+if [[ -n "$hf_token" && "$hf_token" != hf_* ]]; then
+  echo "warning: HF_TOKEN does not start with hf_; ignoring it" >&2
+  hf_token=""
+fi
+
 # The image is named after the git tree of docker/, so it is rebuilt exactly
 # when the Dockerfile or the pinned requirements change.
 image="aquarium-tracker-poc:$(git -C "$repo_root" rev-parse --short=12 HEAD:docker)"
@@ -37,12 +45,13 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build --tag "$image" "$repo_root/docker" >&2
 fi
 
-exec docker run --rm \
+# --init reaps child processes so a stopped container exits cleanly.
+exec docker run --rm --init \
   --device nvidia.com/gpu=all \
   --shm-size 16g \
   --user "$(id -u):$(id -g)" \
   --env GIT_COMMIT="$git_commit" \
-  --env HF_TOKEN="${HF_TOKEN:-}" \
+  --env HF_TOKEN="$hf_token" \
   --env PYTHONPATH=/work \
   --volume "$repo_root":/work:ro \
   --volume "$data_dir":/data \

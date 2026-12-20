@@ -98,7 +98,9 @@ def main():
 
     step = max(1, round(args.redetect_every * fps))
     tracks = {}       # track_id -> {"label", "score", "born"}
-    masks = {}        # frame -> {track_id: bool mask}
+    # frame -> {track_id: (rle, bbox, area)}. Masks are compressed as they
+    # arrive: a chunk's worth of raw 4K masks would not fit in memory.
+    masks = {}
     detect_seconds = 0.0
     for key in range(0, count, step):
         t0 = time.perf_counter()
@@ -107,9 +109,7 @@ def main():
         detect_seconds += time.perf_counter() - t0
 
         current = masks.get(key, {})
-        current_boxes = np.array(
-            [cv2.boundingRect(m.astype(np.uint8)) for m in current.values()], np.float32
-        ).reshape(-1, 4)
+        current_boxes = np.array([bbox for _, bbox, _ in current.values()], np.float32).reshape(-1, 4)
         current_boxes[:, 2:] += current_boxes[:, :2]  # x, y, w, h -> x0, y0, x1, y1
 
         added = 0
@@ -132,9 +132,11 @@ def main():
             if tracks:
                 for frame_idx, obj_ids, logits in predictor.propagate_in_video(
                         state, start_frame_idx=key, max_frame_num_to_track=step):
-                    binary = (logits[:, 0] > 0).cpu().numpy()
-                    masks[frame_idx] = {int(o): binary[n] for n, o in enumerate(obj_ids)
-                                        if binary[n].sum() >= args.min_area}
+                    binary = logits[:, 0] > 0
+                    big = (binary.flatten(1).sum(1) >= args.min_area).cpu().numpy()
+                    binary = binary.cpu().numpy()
+                    masks[frame_idx] = {int(o): labels.encode_mask(binary[n])
+                                        for n, o in enumerate(obj_ids) if big[n]}
         print(f"frame {key:5d}: {added} new, {len(tracks)} tracks, "
               f"{len(masks.get(min(key + step, count - 1), {}))} visible", flush=True)
     seconds = time.perf_counter() - started
@@ -157,8 +159,7 @@ def main():
         "annotations": [],
     }
     for i in range(count):
-        for track_id, mask in sorted(masks.get(i, {}).items()):
-            segmentation, bbox, area = labels.encode_mask(mask)
+        for track_id, (segmentation, bbox, area) in sorted(masks.get(i, {}).items()):
             data["annotations"].append({
                 "id": len(data["annotations"]) + 1, "image_id": i + 1,
                 "category_id": tracks[track_id]["label"] + 1, "track_id": track_id,
