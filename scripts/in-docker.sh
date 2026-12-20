@@ -9,6 +9,9 @@
 #   /data      $AQUARIUM_DATA_DIR (default ./data), read-write
 #   /cache/hf  model downloads, kept in $AQUARIUM_DATA_DIR/cache/hf
 #
+# Set AQT_PUBLISH_PORT to make a port of the container reachable on this
+# machine's loopback address only (for aqt.worker; use an SSH tunnel to it).
+#
 # Must be run from a clean git checkout (see require_known_commit); the commit
 # is passed in as $GIT_COMMIT so outputs can record it.
 
@@ -45,8 +48,14 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build --tag "$image" "$repo_root/docker" >&2
 fi
 
+publish=()
+if [[ -n "${AQT_PUBLISH_PORT:-}" ]]; then
+  publish=(--publish "127.0.0.1:${AQT_PUBLISH_PORT}:${AQT_PUBLISH_PORT}")
+fi
+
 # --init reaps child processes so a stopped container exits cleanly.
 exec docker run --rm --init \
+  "${publish[@]}" \
   --device nvidia.com/gpu=all \
   --shm-size 16g \
   --user "$(id -u):$(id -g)" \
