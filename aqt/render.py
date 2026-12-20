@@ -71,7 +71,7 @@ def main():
                 counts[names[ann["category_id"]]] += 1
                 x, y, w, h = ann["bbox"]
                 # Work on the animal's own patch of the frame; full-frame masks are slow.
-                pad = 4
+                pad = 6
                 x0, y0 = max(int(x) - pad, 0), max(int(y) - pad, 0)
                 x1, y1 = min(int(x + w) + pad, src_w), min(int(y + h) + pad, src_h)
                 patch = labels.decode_mask(ann["segmentation"])[y0:y1, x0:x1].astype(np.uint8)
@@ -80,11 +80,15 @@ def main():
                 small = cv2.resize(patch, (ow, oh), interpolation=cv2.INTER_NEAREST)
                 region = over[oy0:oy0 + oh, ox0:ox0 + ow]
                 small = small[:region.shape[0], :region.shape[1]]
-                tint = region.astype(np.float32)
-                tint[small > 0] = 0.75 * tint[small > 0] + 0.25 * np.array(colour, np.float32)
-                region[:] = tint.astype(np.uint8)
-                contours, _ = cv2.findContours(small, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                cv2.drawContours(region, contours, -1, colour, 2, cv2.LINE_AA)
+                if args.style == "presentation":
+                    tint = region.astype(np.float32)
+                    tint[small > 0] = 0.8 * tint[small > 0] + 0.2 * np.array(colour, np.float32)
+                    region[:] = tint.astype(np.uint8)
+                # Review draws the outline just outside the mask and no tint, so
+                # the animal itself stays fully visible for checking.
+                edge = cv2.dilate(small, np.ones((5, 5), np.uint8)) if args.style == "review" else small
+                contours, _ = cv2.findContours(edge, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                cv2.drawContours(region, contours, -1, colour, 1 if args.style == "review" else 2, cv2.LINE_AA)
                 trails[ann["track_id"]].append((n, ((x + w / 2) * scale, (y + h / 2) * scale)))
                 text(over, f"{names[ann['category_id']]} {ann['track_id']}",
                      (ox0, max(oy0 - 6, 16)), 0.45, colour, 1)
@@ -92,6 +96,10 @@ def main():
                 colour = PALETTE[track_id % len(PALETTE)]
                 points = [(p, age) for age, p in ((n - m, p) for m, p in trail) if age < trail_len]
                 for (p0, age), (p1, _) in zip(points, points[1:]):
+                    # A jump this large in one frame is a tracking error, not
+                    # movement; leave a gap instead of a line across the tank.
+                    if abs(p1[0] - p0[0]) + abs(p1[1] - p0[1]) > 0.04 * out_w:
+                        continue
                     alpha = 1.0 - age / trail_len
                     cv2.line(over, (int(p0[0]), int(p0[1])), (int(p1[0]), int(p1[1])),
                              tuple(int(c * alpha) for c in colour), 2, cv2.LINE_AA)
