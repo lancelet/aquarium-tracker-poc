@@ -8,6 +8,7 @@ only those go on to aqt.label_video.
   detect  Run the detector on a key frame every --every seconds and link
           detections of the same thing across key frames into candidates.
           Writes detections.json.
+  link    Redo the linking of an existing detections.json with other settings.
   sheets  Write contact sheets, one row per candidate: up to --samples key
           frames, cropped from the full-resolution video, as-is and then with
           the detection boxed. Writes candidates.json alongside.
@@ -41,19 +42,21 @@ from aqt.video import probe, read_frames
 TRACKED = ("shrimp", "fish")
 
 
-def link(keys, width, min_score):
-    """Give each detection a candidate id; return candidates seen with score >= min_score.
+def link(keys, width, min_score, reach=3.0, min_brief_score=0.3):
+    """Give each detection a candidate id; return the candidates worth reviewing.
 
     A detection continues a candidate when it is the nearest one to where the
-    candidate was last seen (at most two key frames ago), within about one
-    body length, and of similar size.
+    candidate was last seen, within `reach` body lengths, and of similar size.
+    A candidate may go unseen for two key frames, or for six if it reappears
+    in the same place. Candidates need one detection scoring min_score, and
+    ones seen only once or twice need min_brief_score.
     """
     open_cands = []     # {"id", "box", "key"}
     members = defaultdict(list)
     next_id = 1
     for k, key in enumerate(keys):
         dets = key["detections"]
-        open_cands = [c for c in open_cands if k - c["key"] <= 2]
+        open_cands = [c for c in open_cands if k - c["key"] <= 6]
         pairs = []
         for i, det in enumerate(dets):
             x0, y0, x1, y1 = det["box"]
@@ -62,7 +65,8 @@ def link(keys, width, min_score):
                 dist = (((x0 + x1) - (cx0 + cx1)) ** 2 + ((y0 + y1) - (cy0 + cy1)) ** 2) ** 0.5 / 2
                 size = max(cx1 - cx0, cy1 - cy0)
                 ratio = ((x1 - x0) * (y1 - y0)) / max((cx1 - cx0) * (cy1 - cy0), 1.0)
-                if dist <= 1.2 * size + 0.005 * width and 1 / 3 <= ratio <= 3:
+                limit = (reach if k - c["key"] <= 2 else 0.5) * size + 0.005 * width
+                if dist <= limit and 1 / 3 <= ratio <= 3:
                     pairs.append((dist, i, c["id"]))
         taken_det, taken_cand = set(), set()
         by_id = {c["id"]: c for c in open_cands}
@@ -84,7 +88,7 @@ def link(keys, width, min_score):
     candidates = []
     for cid, items in sorted(members.items()):
         best = max(det["score"] for _, det in items)
-        if best < min_score:
+        if best < (min_score if len(items) > 2 else min_brief_score):
             continue
         xs = [(d["box"][0] + d["box"][2]) / 2 for _, d in items]
         ys = [(d["box"][1] + d["box"][3]) / 2 for _, d in items]
@@ -140,6 +144,18 @@ def detect(args):
     (out / "detections.json").write_text(json.dumps(data))
     print(f"{len(keys)} key frames, {sum(len(k['detections']) for k in keys)} detections, "
           f"{len(candidates)} candidates")
+
+
+def relink(args):
+    path = Path(args.detections)
+    data = json.loads(path.read_text())
+    for key in data["keys"]:
+        for det in key["detections"]:
+            det.pop("candidate", None)
+    data["candidates"] = link(data["keys"], data["info"]["source_width"], args.min_score, args.reach)
+    data["info"].update(min_score=args.min_score, reach=args.reach)
+    path.write_text(json.dumps(data))
+    print(f"{len(data['candidates'])} candidates")
 
 
 def sheets(args):
@@ -232,6 +248,11 @@ def main():
     d.add_argument("--min-score", type=float, default=0.2,
                    help="a candidate needs at least one detection this confident")
     d.set_defaults(run=detect)
+    r = sub.add_parser("link")
+    r.add_argument("--detections", required=True)
+    r.add_argument("--min-score", type=float, default=0.2)
+    r.add_argument("--reach", type=float, default=3.0)
+    r.set_defaults(run=relink)
     s = sub.add_parser("sheets")
     s.add_argument("--detections", required=True)
     s.add_argument("--out", required=True)
