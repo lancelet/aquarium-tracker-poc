@@ -34,23 +34,29 @@ K_BELLY, K_LEFT, K_BACK, K_RIGHT = 0, N // 4, N // 2, 3 * N // 4
 
 
 def _stations():
-    parts = [np.arange(0.008, 0.304, 0.008),             # head: fine, for the eye, mouth and gill cover
-             np.arange(0.304, 0.484, 0.015),
-             np.arange(0.484, 0.532, 0.004),             # pelvic fin base: a point for each ray and gap
-             np.arange(0.532, 0.600, 0.0136),
-             np.linspace(0.600, 1.000, 65)]              # anal and dorsal fin bases likewise
-    return np.concatenate(parts)
+    """Where the body's rings sit, as fractions of standard length. The head is fine, for the eye, mouth
+    and gill cover; behind the gill opening the spacing eases out to one even step that runs to the tail
+    base. No finer bands at the fins: their rays are raised by the 'Surface detail' modifier, not the cage."""
+    head = list(np.arange(0.008, 0.2321, 0.008))
+    steps, step, s = [], 0.008, head[-1]
+    while s + step < 1.0:
+        step = min(0.012, step * 1.08)
+        steps.append(step)
+        s += step
+    steps = np.array(steps) * (1.0 - head[-1]) / sum(steps)          # land exactly on the tail base
+    return np.array(head + list(head[-1] + np.cumsum(steps)))
 
 
 S = _stations()
 V1 = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_medaka_v1.py"))
 
 # Things that vary between fish. Factors are relative to the fitted female scan.
-# belly_mm: the scanned fish is slimmer (21% of SL deep) than the published range for females (22.6-27.1%,
-# asai2011) and than the drawn female; 0.8 mm of belly brings the default to about 23.5%.
+# belly_mm: extra depth of belly. With 0.3 mm the body is 25.3% of SL deep at its deepest: the middle of the
+# published range for females (22.6-27.1%, asai2011) and the depth of the live male the back line was read
+# from. Wild females in the photos that are not carrying eggs measure 20-24%; a gravid one 29% (about 1.6 mm).
 # fin_ragged: 0 gives ruler-neat fins; 1 gives ray tips of uneven length standing past the membrane, as in life.
-DEFAULTS = dict(depth=1.0, width=1.0, belly_mm=0.8, tail_stalk_depth=1.0, eye=1.0,
-                dorsal=1.0, anal=1.0, pectoral=1.0, pelvic=1.0, caudal=1.0, fin_ragged=1.0, scales=1.0, seed=0,
+DEFAULTS = dict(depth=1.0, width=1.0, belly_mm=0.3, tail_stalk_depth=1.0, eye=1.0,
+                dorsal=1.0, anal=1.0, pectoral=1.0, pelvic=1.0, caudal=1.0, fin_ragged=1.0, scales=1.0, trunk_length=1.0, seed=0,
                 anal_start=0.610)                       # where the anal fin begins (asai2011: about 61% of SL)
 
 
@@ -125,47 +131,113 @@ class Profile:
         # (refs/photos.tsv: inat_wild_male_live_fins_spread_lateral.jpg) every few mm along the body
         live = np.array([(0.0, 1.0), (0.05, 1.4), (0.08, 1.7), (0.17, 2.7), (0.25, 3.2), (0.40, 3.8), (0.50, 3.9),
                          (0.60, 3.8), (0.75, 3.5), (0.87, 2.2), (1.0, 1.5)])
-        # half-width seen from above, mm at SL 35.64, read off a top-down photo of a live wild fish
-        # (refs/photos.tsv: inat_wild_topdown_on_white.jpg): widest across the head, tapering all the way back.
-        # The scanned fish is about 40% wider than this at mid-body.
-        wide = np.array([(0.0, 1.50), (0.05, 2.14), (0.10, 2.25), (0.20, 2.28), (0.30, 2.14), (0.40, 1.85),
-                         (0.50, 1.57), (0.60, 1.35), (0.75, 0.93), (0.90, 0.57), (1.0, 0.43)])
+        # half-width seen from above, mm at SL 35.64. The level is the published mean for fresh fish (asai2011:
+        # body width 16.7% of SL in females, head width 19% across the eyes), which slices through the scan
+        # (kano2022: 16.8% across the gill covers) and the micro-CT atlas (weinhardt2018 fig. 4b: about 17%)
+        # agree with. The taper is read off a top-down photo of a live wild fish (refs/photos.tsv:
+        # inat_wild_topdown_on_white.jpg): widest across the head, narrowing all the way back. That fish was a
+        # slim one (12.8%: the bottom of the published range), and the scanned one is fat behind the head.
+        wide = np.array([(0.0, 1.50), (0.05, 2.14), (0.10, 2.55), (0.15, 2.82), (0.20, 2.93), (0.25, 2.97),
+                         (0.30, 2.90), (0.40, 2.52), (0.50, 2.10), (0.60, 1.75), (0.75, 1.20), (0.90, 0.72),
+                         (1.0, 0.52)])
+        # The head's cross-section: how high its widest point sits (fraction of the height), and how square it
+        # is above and below that (2 = an ellipse, more = boxier). From slices through the scan every 0.7 mm
+        # and the CT section through the eyes: a broad flat roof between the eyes, upright sides, and a throat
+        # that narrows below; rounder again over the gill covers.
+        head = np.array([(0.00, 0.53, 2.7, 1.9), (0.02, 0.53, 2.7, 1.9), (0.04, 0.52, 3.0, 2.1), (0.06, 0.53, 3.8, 2.1),
+                         (0.08, 0.57, 4.2, 2.0), (0.10, 0.60, 4.2, 2.0), (0.12, 0.62, 3.7, 2.1), (0.14, 0.60, 3.1, 2.4),
+                         (0.16, 0.57, 2.9, 2.7), (0.18, 0.53, 3.0, 2.7), (0.20, 0.49, 3.1, 2.4), (0.22, 0.47, 3.0, 2.2),
+                         (0.26, 0.48, 2.7, 2.2), (0.30, 0.50, 2.5, 2.2), (0.36, 0.51, 2.4, 2.2)])
+        grid = np.arange(0.0, 0.3601, 0.002)
+        hann = np.hanning(13); hann /= hann.sum()
+        smooth = lambda col: np.convolve(np.pad(np.interp(grid, head[:, 0], head[:, col]), 6, mode="edge"), hann, "valid")
+        self._head = (grid, smooth(1), smooth(2), smooth(3))
+        self._arcs = {}
         self._wide = Chebyshev.fit(np.sqrt(wide[:, 0]), wide[:, 1], 6, domain=[0, 1])
         self._back = Chebyshev.fit(np.sqrt(live[:, 0]), live[:, 1], 5, domain=[0, 1])
         self.fit_error = {"height_mm": float(np.abs(self._h(u) - height).max()),
                           "width_mm": float(np.abs(2 * self._w(u) - 2 * w).max())}
 
-    S_SNOUT = 0.035
-    TIP = {"h": 1.15, "w": 1.25, "top": 0.95}          # mm at the snout tip: blunt, flat-topped, mouth high (photos)
+    def _height(self, s):
+        """Height of the body. The snout is a wedge seen from the side: about 0.6 mm tall at the lips and
+        deepening evenly to the front of the eye (measured on close-up photos of two live and two fresh fish:
+        about 1.3 mm at 0.6 mm behind the tip, 1.9 at 1 mm, 2.9 at 2 mm). Behind that, the fit to the scan."""
+        wedge = (0.62 + 44.0 * s) * self.SL / 35.64
+        return wedge + (self._h(np.sqrt(s)) - wedge) * smoothstep((s - 0.035) / 0.03)
 
-    def _snout(self, f, s, tip):
-        """A fitted curve, but run smoothly out to a set value at the very tip (the raw fit wobbles there)."""
-        u0 = math.sqrt(self.S_SNOUT)
-        v0 = float(f(u0))
-        t = np.clip(s / self.S_SNOUT, 0.0, 1.0)
-        return np.where(s < self.S_SNOUT, tip + (v0 - tip) * t ** 0.6, f(np.sqrt(s)))
+    @staticmethod
+    def _round_front(s):
+        """Seen from above the snout ends in a broad arc, not a point or a square: this share of the fitted
+        half-width, from 0 at the very tip to 1 at 6% of SL (read off a top-down photo of a level fish:
+        0.44 of it at 0.1 mm behind the tip, 0.74 at 0.3 mm, 0.87 at 0.6 mm, 0.95 at 1 mm)."""
+        t = np.clip(s / 0.06, 0.0, 1.0)
+        return (1 - (1 - t) ** 3) ** (1 / 3)
+
+    def _stretch(self):
+        """Body fraction -> distance behind the snout as a fraction of SL, with the trunk (not the head or the
+        tail base) shortened or lengthened by trunk_length: short-bodied varieties have a short trunk."""
+        s = np.linspace(0, 1, 1001)
+        k = 1 + (self.p["trunk_length"] - 1) * smoothstep((s - 0.28) / 0.06) * (1 - smoothstep((s - 0.90) / 0.08))
+        return s, np.concatenate([[0.0], np.cumsum((k[1:] + k[:-1]) / 2 * np.diff(s))])
+
+    def warp_x(self, x):
+        """Where a point built at x (mm, on the unshortened body) ends up."""
+        s, g = self._stretch()
+        u = -x / self.SL
+        return -self.SL * (float(np.interp(u, s, g)) if u <= 1 else g[-1] + (u - 1))
+
+    def unwarp_s(self, x):
+        """Body fraction of a point at x (mm) on the finished body."""
+        s, g = self._stretch()
+        return float(np.interp(-x / self.SL, g, s))
 
     def curves(self, s):
         """top, bottom, half-width, height of the widest point, roundness above and below, at s (0..1)."""
         s = np.clip(np.asarray(s, dtype=float), 0.0, 1.0)
         u, p = np.sqrt(s), self.p
-        h = self._snout(self._h, s, self.TIP["h"]) * p["depth"] * (1 + (p["tail_stalk_depth"] - 1) * smoothstep((s - 0.80) / 0.20))
+        deep = 1 + (p["depth"] - 1) * smoothstep((s - 0.10) / 0.25)     # the trunk deepens; the head keeps its size
+        h = self._height(s) * deep * (1 + (p["tail_stalk_depth"] - 1) * smoothstep((s - 0.80) / 0.20))
         # the body is laid out about a straight axis at z = 0 (the backbone: the dark mid-side line of a live
         # fish is straight). The back's height above that axis is measured from a levelled photo of a live
         # fish; the scan and the drawings are of dead fish, which sag at the head and tail.
         top = self._back(u) * self.SL / 35.64
-        top = top + (p["depth"] - 1) * 0.35 * h
+        top = top + (deep - 1) * 0.35 * h
         bot = top - h - p["belly_mm"] * np.exp(-((s - 0.40) / 0.16) ** 2)
-        w = np.maximum(self._wide(u) * self.SL / 35.64 * p["width"], 0.2)
-        zw = bot + np.clip(self._zwf(u), 0.35, 0.75) * (top - bot)
-        return top, bot, w, zw, np.clip(self._nu(u), 1.8, 3.2), np.clip(self._nl(u), 1.8, 3.2)
+        w = np.maximum(self._wide(u) * self.SL / 35.64 * p["width"] * self._round_front(s), 0.2)
+        grid, h_zw, h_nu, h_nl = self._head
+        k = 1 - smoothstep((s - 0.28) / 0.08)                            # the head's own shape, fading into the trunk's
+        zwf = np.clip(self._zwf(u), 0.35, 0.75)
+        nu, nl = np.clip(self._nu(u), 1.8, 3.2), np.clip(self._nl(u), 1.8, 3.2)
+        zwf = zwf + (np.interp(s, grid, h_zw) - zwf) * k
+        nu = nu + (np.interp(s, grid, h_nu) - nu) * k
+        nl = nl + (np.interp(s, grid, h_nl) - nl) * k
+        return top, bot, w, bot + zwf * (top - bot), nu, nl
+
+    def _arc(self, a, b, n):
+        """A quarter of a rounded section (half-axes a, b; squareness n): the angle, and the share of the
+        quarter's length covered by then."""
+        key = (round(a, 4), round(b, 4), round(n, 3))
+        if key not in self._arcs:
+            q = np.linspace(0, 1, 241)
+            ang = (np.pi / 2) * (q - np.sin(2 * np.pi * q) / (2 * np.pi))      # fine steps at both ends
+            y, z = a * np.cos(ang) ** (2 / n), b * np.sin(ang) ** (2 / n)
+            d = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(y), np.diff(z)))])
+            self._arcs[key] = (ang, d / d[-1])
+        return self._arcs[key]
 
     def point(self, s, th):
         top, bot, w, zw, nu, nl = (float(v) for v in self.curves(s))
         c, sn = math.cos(th), math.sin(th)
         n = nu if sn >= 0 else nl
-        y = w * math.copysign(abs(c) ** (2 / n), c)
-        z = zw + ((top - zw) if sn >= 0 else (zw - bot)) * math.copysign(abs(sn) ** (2 / n), sn)
+        b = (top - zw) if sn >= 0 else (zw - bot)
+        # Points are spread along the outline as they would be on a plainly rounded section, however square
+        # this one is: a flat-roofed head would otherwise crowd them into its corners.
+        ang = math.atan2(abs(sn), abs(c))
+        a0, f0 = self._arc(w, b, 2.4)
+        a1, f1 = self._arc(w, b, n)
+        ang = float(np.interp(np.interp(ang, a0, f0), f1, a1))
+        y = w * math.copysign(math.cos(ang) ** (2 / n), c)
+        z = zw + b * math.copysign(math.sin(ang) ** (2 / n), sn)
         return Vector((-s * self.SL, y, z))
 
     def mid(self, s):
@@ -175,26 +247,52 @@ class Profile:
 
 # -------------------------------------------------------------- head layout
 
-GAPE = 0.024        # how far back the corners of the mouth sit, as a fraction of SL
-S_GILL = 0.222      # rear edge of the gill cover at mid-side
+# The mouth, in mm at SL 35.64, read off close-up photos (refs/photos.tsv group 1). It is upturned: the lips
+# meet just under the top of the snout tip and the line between them runs back and down to the corners.
+MOUTH = dict(half_width=1.45,       # corner to centre plane: the mouth is about two thirds as wide as the head
+             depth=0.70,            # how far behind the front of the lips the corners sit
+             front=-0.05,           # where the lips meet at the front, behind the tip of the lower lip
+             below_top=0.23,        # ... and how far under the top of the snout tip
+             drop=0.65,             # the corners sit this far below the front
+             upper=0.22, lower=0.36,    # height of the upper and of the lower lip at the front
+             jut=0.15)              # the lower lip stands this far ahead of the upper (parenti2008)
+GAPE = (MOUTH["depth"] - MOUTH["front"]) / 35.64     # how far back the corners of the mouth sit, as a fraction of SL
+S_GILL = 0.226      # rear edge of the gill cover at mid-side
 
 
 def ring_shift(s, th):
     """How far a ring is slid along the body at angle th, so rings follow the head's features."""
     c = abs(math.cos(th))
     # rings near the snout wrap round the mouth: corners back, front centre forward
-    mouth = GAPE * c ** 4 * max(0.0, 1 - s / 0.16) ** 2
+    mouth = 0.018 * c ** 3 * max(0.0, 1 - s / 0.16) ** 2
     # the ring at the gill cover's rear edge sweeps forward toward the throat and, less, toward the back
+    # one broad curve: furthest back just below mid-side, forward to under the eye's rear edge at the throat
     deg = math.degrees(math.asin(max(-1.0, min(1.0, math.sin(th)))))
-    sweep = 0.060 * smoothstep((-deg - 5) / 70) + 0.025 * smoothstep((deg - 5) / 50)
-    gill = -sweep * math.exp(-((s - S_GILL) / 0.075) ** 2)
+    sweep = 0.070 * smoothstep((-deg - 12) / 66) + 0.020 * smoothstep((deg - 2) / 30)
+    gill = -sweep * math.exp(-((s - S_GILL) / 0.095) ** 2)
     return mouth + gill
 
 
+def mouth_curve(prof, t):
+    """A point (mm, left side) on the line where the lips meet: t = 0 at the front, 1 at the corner. From
+    above the line is a broad arc; from the side it runs back and down, because the mouth is upturned."""
+    k, M = prof.SL / 35.64, MOUTH
+    z0 = float(prof.curves(0.006)[0]) - M["below_top"] * k
+    return Vector(((M["front"] - M["depth"] * t ** 2.4) * k,
+                   M["half_width"] * k * math.sqrt(prof.p["width"]) * t,
+                   z0 - M["drop"] * k * t ** 1.6))
+
+
 def mouth_line(prof, s):
-    """Height at which the lips meet: a little above the widest point (mouth terminal: parenti2008)."""
-    top, bot, w, zw, _, _ = (float(v) for v in prof.curves(s))
-    return bot + (top - bot) * (0.80 - 0.28 * min(1.0, s / GAPE))
+    """Height of the line where the lips meet, at s (fraction of SL) behind the snout tip. Behind the corners
+    it carries on down to the jaw joint, as the line between the lower jaw and the cheek."""
+    k, M = prof.SL / 35.64, MOUTH
+    u = (s * prof.SL + M["front"] * k) / (M["depth"] * k)
+    if u <= 1.0:
+        return mouth_curve(prof, max(0.0, u) ** (1 / 2.4)).z
+    top, bot = (float(v) for v in prof.curves(JAW_JOINT_S)[:2])
+    zc, zj = mouth_curve(prof, 1.0).z, bot + 0.25 * (top - bot)
+    return zc + (zj - zc) * float(smoothstep((s - GAPE) / (JAW_JOINT_S - GAPE)))
 
 
 # --------------------------------------------------------------------- body
@@ -208,6 +306,8 @@ def new_layers(bm):
          "amp": bm.verts.layers.float.new("ray_amp"),      # how far the rays stand out of the membrane (m)
          "scale": bm.verts.layers.float.new("scale_amp"),  # how far the scales' rear edges stand up (m); 0 off the skin
          "rows": bm.verts.layers.float.new("scale_v"),     # round the body, counted in scale rows from the belly line
+         "grow": bm.verts.layers.float_vector.new("fin_grow"),   # paired fins: a ray's whole reach (m), base to tip
+         "seed": bm.verts.layers.int.new("fish_seed"),     # the fish's seed, for the modifiers
          "ring": bm.verts.layers.float.new("ring"), "col": bm.verts.layers.int.new("col"), "side": bm.verts.layers.int.new("side"),
          "uv": bm.loops.layers.uv.new("UVMap")}
     return L
@@ -258,46 +358,55 @@ def build_body(prof):
     def skin(a, b):
         return [bm.faces.new((a[k], a[(k + 1) % N], b[(k + 1) % N], b[k])) for k in range(N)]
 
-    # skin rings
+    # The lips and the inside of the mouth: rings round the mouth. Every point starts on the line where
+    # the lips meet and is moved up (upper lip) or down (lower lip) and forward or back from there.
+    k_, M = SL / 35.64, MOUTH
+
+    def lip_ring(part, fwd_up, fwd_lo, rise, sy=1.0, back=0.0, centre=None, wide=0.0):
+        """fwd_*: how far forward of the line the ring sits, as (at the corner, at the front), mm.
+        rise(h): how far above or below the line, given the lip's own height h there. back: mm into the
+        mouth. centre: the height the ring is centred on, from the line's height (inside the mouth)."""
+        pts, ss = [], []
+        for th in TH:
+            c, sn = math.cos(th), math.sin(th)
+            t = abs(c) ** 0.8
+            q = 1 - t * t
+            m_ = mouth_curve(prof, t)
+            up = sn >= 0
+            lip_h = ((M["upper"] - 0.10 * t) if up else (M["lower"] - 0.12 * t)) * k_
+            a_, b_ = fwd_up if up else fwd_lo
+            x = m_.x + (a_ + (b_ - a_) * q - back) * k_
+            y = math.copysign(m_.y * sy + wide * k_ * t, c) if abs(c) > 1e-9 else 0.0
+            zc = m_.z if centre is None else centre(m_.z)
+            pts.append((x, y, zc + (1 if up else -1) * rise(lip_h) * abs(sn) ** 0.6))
+            ss.append(max(0.0005, -x / SL))
+        return ring(pts, ss, part, ring=float(S[0]))
+
+    # skin rings; the first is the outer edge of the lips
     for i, s in enumerate(S):
+        if i == 0:
+            rings.append(lip_ring(0, (-0.12, -0.14), (-0.10, 0.10), lambda h: 1.12 * h, wide=0.10))
+            continue
         sw = [min(1.0, max(0.004, s + ring_shift(s, th))) for th in TH]
         rings.append(ring([prof.point(sw[k], TH[k]) for k in range(N)], sw, ring=s))
     for a, b in zip(rings[:-1], rings[1:]):
         skin(a, b)
 
-    # mouth: the first skin ring is the outside of the lips; squeeze it onto the line where the lips meet
     first = rings[0]
-
-    def lips(dx, sy, squeeze, part, jut=0.0):
-        """A ring inside the first one, pressed toward the line where the lips meet. jut carries the
-        lower lip forward: the lower jaw projects slightly beyond the upper (parenti2008)."""
-        pts, ss = [], []
-        for v in first:
-            s = v[L["s"]]
-            zm = mouth_line(prof, s)
-            q = v.co / MM
-            front = max(0.0, 1 - s / GAPE)
-            fwd = jut * front * (1.0 if q.z < zm else -0.6)
-            pts.append((q.x + dx + fwd, q.y * sy, zm + (q.z - zm) * squeeze))
-            ss.append(s)
-        return ring(pts, ss, part)
-
-    for v in first:                                        # the chin itself leans forward a little too
-        s = v[L["s"]]
-        if v.co.z / MM < mouth_line(prof, s):
-            v.co.x += 0.18 * max(0.0, 1 - s / GAPE) * MM
-    lip0 = lips(0.12, 1.0, 0.62, 1, jut=0.22)             # the swell of the lip
-    lip = lips(0.02, 0.98, 0.03, 1, jut=0.28)
-    lip_in = lips(-0.28, 0.92, 0.01, 2, jut=0.22)
-    cav1 = lips(-1.10, 0.80, 0.30, 2, jut=0.12)
-    cav2 = lips(-2.30, 0.62, 0.38, 2)
-    cav3 = lips(-3.40, 0.40, 0.30, 2)
+    gap = lambda h: 0.012 * k_
+    lip0 = lip_ring(1, (-0.04, 0.0), (-0.04, M["jut"] + 0.07), lambda h: 0.5 * h, wide=0.05)   # the swell of each lip
+    lip = lip_ring(1, (0.0, 0.0), (0.0, M["jut"] - 0.07), gap)                                   # where they close
+    lip_in = lip_ring(2, (0.0, 0.0), (0.0, 0.0), gap, sy=0.93, back=0.25)
+    # the mouth's cavity runs back and down, under the eyes
+    cav1 = lip_ring(2, (0, 0), (0, 0), lambda h: 0.24 * k_, sy=0.85, back=1.00, centre=lambda z: 0.55 * z + 0.02 * k_)
+    cav2 = lip_ring(2, (0, 0), (0, 0), lambda h: 0.34 * k_, sy=0.45, back=2.00, centre=lambda z: 0.30 * z - 0.45 * k_)
+    cav3 = lip_ring(2, (0, 0), (0, 0), lambda h: 0.28 * k_, sy=0.35, back=2.90, centre=lambda z: 0.20 * z - 0.85 * k_)
     for a, b in ((lip0, first), (lip, lip0), (lip_in, lip), (cav1, lip_in), (cav2, cav1), (cav3, cav2)):
         skin(a, b)
     for v in coons_cap(bm, cav3):
         v[L["part"]], v[L["s"]] = 2, 0.09
-    prof.mouth = [(k, v.co / MM, first[k].co.z / MM > mouth_line(prof, first[k][L["s"]])) for k, v in enumerate(lip_in)]
-    for rg, lift in ((cav1, 0.22), (cav2, 0.30)):          # tongue: a low ridge on the floor of the mouth
+    prof.mouth = [(k, v.co / MM, math.sin(TH[k]) > 0) for k, v in enumerate(lip_in)]
+    for rg, lift in ((cav1, 0.12), (cav2, 0.20)):          # tongue: a low ridge on the floor of the mouth
         for k in [N - 4 + i for i in range(4)] + list(range(5)):
             rg[k].co.z += lift * math.cos(math.radians(360.0 / N * min(k, N - k)) * 3.5) * MM
 
@@ -506,17 +615,20 @@ def add_head_features(bm, L, rings, prof):
         rims[side] = [v.co / MM for v in loop]
 
         # nostril: a small rimmed pit on the snout
-        for s_n, deg in ((0.014, 52), (0.033, 60)):          # front and rear nostril
+        for s_n, deg in ((0.018, 50), (0.037, 58)):          # front and rear nostril
             pn = prof.point(s_n, math.radians(deg if sign > 0 else 180 - deg))
             near = min((f for f in bm.faces if is_skin(f, L) and f.material_index == 0),
                        key=lambda f: (f.calc_center_median() / MM - pn).length)
-            bmesh.ops.inset_region(bm, faces=[near], thickness=0.05 * MM, depth=0.05 * MM)
-            bmesh.ops.inset_region(bm, faces=[near], thickness=0.04 * MM, depth=-0.20 * MM)
+            bmesh.ops.inset_region(bm, faces=[near], thickness=0.02 * MM, depth=0.0)
+            cen, nrm_ = near.calc_center_median(), near.normal.copy()
+            for v_ in near.verts:                            # a pore about 0.15 mm across, whatever the face's size
+                v_.co = cen + (v_.co - cen).normalized() * 0.075 * MM + nrm_ * 0.02 * MM
+            bmesh.ops.inset_region(bm, faces=[near], thickness=0.02 * MM, depth=-0.10 * MM)
 
     # gill opening: one band of faces behind the gill cover's edge, from high on one side,
     # under the throat, to high on the other
     ig = int(np.argmin(np.abs(S - S_GILL)))
-    kt = at_angle(28)                                    # the opening reaches up to the top of the pectoral base
+    kt = at_angle(17)                                    # the opening reaches up to about the top of the pupil
     ks = list(range(N - kt, N)) + list(range(0, kt))
     front, back = rings[ig], rings[ig + 1]
     band = []
@@ -525,16 +637,22 @@ def add_head_features(bm, L, rings, prof):
         if f:
             band.append(f)
     flap = [front[k] for k in ks] + [front[kt]]
+    # The gill cover is a domed plate (the gill chamber swells the head here: it is the head's widest part),
+    # rising from the cheek crease behind the eye to its free rear edge, which stands proud of the body.
+    DOME, REACH = 0.18, 10                                 # mm out of the head's surface; rings forward of the edge
+    plate = lambda u: float(smoothstep(u / 0.7)) * (1 - 0.15 * float(smoothstep((u - 0.75) / 0.25)))
     for i, v in enumerate(flap):
-        w = min(1.0, min(i, len(flap) - 1 - i) / 8)        # fades out at both ends of the opening
-        zc = prof.mid(v[L["s"]])
-        out = Vector((0, v.co.y / MM, v.co.z / MM - zc)).normalized()
-        v.co += (out * 0.15 + Vector((-0.30, 0, 0))) * w * MM
+        w = min(1.0, min(i, len(flap) - 1 - i) / 3)        # fades out at both ends of the opening
         k_ = front.index(v)
-        for back_i, share in ((1, 0.70), (2, 0.40), (3, 0.15)):       # the plate rises gently toward its edge
+        deg = math.degrees(math.asin(max(-1.0, min(1.0, math.sin(TH[k_])))))
+        soft = 0.45 + 0.55 * float(smoothstep((deg + 85) / 45))   # the membrane under the throat is thinner
+        for back_i in range(REACH + 1):
             u_ = rings[ig - back_i][k_]
             if u_.is_valid and u_[L["part"]] == 0:
-                u_.co += out * 0.15 * share * w * MM
+                zc = prof.mid(u_[L["s"]])
+                out = Vector((0, u_.co.y / MM, u_.co.z / MM - zc)).normalized()
+                u_.co += out * DOME * plate(1 - back_i / REACH) * w * soft * MM
+        v.co += Vector((-0.22, 0, 0)) * w * MM              # the edge overhangs the opening
     for a, b in zip(flap[:-1], flap[1:]):
         e = bm.edges.get((a, b))
         if e:
@@ -542,8 +660,9 @@ def add_head_features(bm, L, rings, prof):
     bmesh.ops.inset_region(bm, faces=band, thickness=0.06 * MM, depth=-1.15 * MM, use_even_offset=False)
     lift_w = {}
     for i, f in enumerate(band):
-        f.material_index = 2                               # floor of the slit: the gills, seen when the cover lifts
-        w = min(1.0, min(i, len(band) - 1 - i) / 6)
+        w = min(1.0, min(i, len(band) - 1 - i) / 3)
+        if w >= 1.0:
+            f.material_index = 2                           # floor of the slit: the gills, seen when the cover lifts
         for v in f.verts:
             lift_w[v] = min(lift_w.get(v, 1.0), w)
     for v, w in lift_w.items():                            # the slit shallows out toward each end
@@ -560,10 +679,11 @@ def add_head_features(bm, L, rings, prof):
         if fs:
             bmesh.ops.inset_region(bm, faces=fs, thickness=thick * MM, depth=-depth * MM, use_even_offset=False)
 
-    # cheek groove (front edge of the gill cover plate), following the same sweep as the gill opening
-    left = list(range(at_angle(-75), N // 4))
-    groove(0.170, left, 0.06, 0.04)
-    groove(0.170, [N - 1 - k for k in left], 0.06, 0.04)
+    # cheek crease (the front edge of the gill cover's plate): a crescent behind and below the eye,
+    # following the same sweep as the gill opening
+    left = list(range(at_angle(-75), at_angle(8)))
+    groove(float(S[ig - 7]), left, 0.03, 0.04)
+    groove(float(S[ig - 7]), [N - 1 - k for k in left], 0.03, 0.04)
 
     def groove_along(k, i0, i1, depth, thick):
         """A shallow crease running along the body: the faces between points k and k+1, rings i0..i1."""
@@ -579,11 +699,11 @@ def add_head_features(bm, L, rings, prof):
 
     at = lambda s_: int(np.argmin(np.abs(S - s_)))
     n8 = N // 8
-    under = list(range(N - n8, N)) + list(range(0, n8))
-    for back in (0.018, 0.034, 0.050):            # rays of the soft membrane under the throat (five a side in life)
-        groove(S_GILL - back, under, 0.035, 0.03)
-    groove_along(N - 1, at(0.012), at(0.050), 0.10, 0.05)      # groove under the chin, between the two halves
-    groove_along(0, at(0.012), at(0.050), 0.10, 0.05)          # of the lower jaw
+    for back in (0.018, 0.034, 0.050):            # rays of the soft membrane under the throat (five a side in life):
+        groove(S_GILL - back, list(range(2, 7)), 0.018, 0.03)                 # each side's own, not across the
+        groove(S_GILL - back, list(range(N - 7, N - 2)), 0.018, 0.03)         # centre line, so the profile stays smooth
+    groove_along(N - 1, at(0.016), at(0.050), 0.06, 0.05)      # groove under the chin, between the two halves
+    groove_along(0, at(0.016), at(0.050), 0.06, 0.05)          # of the lower jaw
     return {"eye_radius_mm": R, "eyes": eyes, "eye_rims": rims, "gill_ring": ig}
 
 
@@ -687,7 +807,9 @@ def ring_eyeball(Re, R, phi_i, n=8, n_iris=5, n_ball=16):
 
 
 EYE_SMOOTH = 3
-SCALE_ROWS = 15     # scale rows between the belly line and the back line, each side
+# Scale rows between the belly line and the back line, each side. Rows are 0.020 of SL apart on three
+# photos (two males, one live), which is 13-14 rows round a fish of ordinary depth; 11-12 of them show from the side.
+SCALE_ROWS = 14
 IRIS_DEG, PUPIL_FRACTION = 50.0, 0.50      # iris edge as an angle from the eye's axis; pupil as a share of the iris
 
 
@@ -699,6 +821,7 @@ def add_eyes(feat, coll, prefix):
             flat_material("medaka_eye_iris", (0.75, 0.68, 0.45, 1), Roughness=0.3, Metallic=0.8),
             flat_material("medaka_eye_pupil", (0.005, 0.005, 0.005, 1), Roughness=0.6)]
     lens_mat = flat_material("medaka_eye_lens", (0.9, 0.95, 1.0, 0.25), Roughness=0.0, IOR=1.65, **{"Transmission Weight": 1.0})
+    lens_mat.diffuse_color = (0.01, 0.012, 0.015, 0.9)       # clear glass renders black over the pupil; show it so
     phi_i = math.radians(IRIS_DEG)
     out = []
     for side, (c, d) in feat["eyes"].items():
@@ -713,7 +836,7 @@ def add_eyes(feat, coll, prefix):
             if local:
                 me.transform(place)
             for v in me.vertices:                            # the eyeballs are big enough to meet inside the head:
-                v.co.y = max(v.co.y, 0.08 * MM)              # flatten the hidden inner side so each stays on its own side
+                v.co.y = max(v.co.y, 0.72 * MM)              # flatten the hidden inner side, clear of the mouth's cavity
             for m_ in materials:
                 me.materials.append(m_)
             for poly in me.polygons:
@@ -729,8 +852,8 @@ def add_eyes(feat, coll, prefix):
         bm = ring_eyeball(Re, R, phi_i)
         finish(bm, f"{prefix}_eye_{side}", mats, f"eye_{side}")
 
-        bm = cube_sphere(0.40 * R * MM, 6)
-        bmesh.ops.translate(bm, verts=bm.verts[:], vec=Vector((0, 0, z_iris - 0.12 * R)) * MM)
+        bm = cube_sphere(0.38 * R * MM, 6)                   # the ball lens stands a little way through the pupil
+        bmesh.ops.translate(bm, verts=bm.verts[:], vec=Vector((0, 0, z_iris - 0.24 * R)) * MM)
         finish(bm, f"{prefix}_lens_{side}", [lens_mat], f"eye_{side}")
 
         # the socket's lining: a dark collar fixed to the head, running from just under the socket's rim in
@@ -764,7 +887,7 @@ def add_teeth(prof, coll, prefix, sex):
         length, rad = (0.34, 0.075) if big else (0.13, 0.04)
         tooth = cube_sphere(1.0, 2)
         direction = Vector((-0.5, (0.9 if big else 0.0) * math.copysign(1, c), -1.0 if upper else 1.0)).normalized()
-        m4 = (Matrix.Translation((q + Vector((-0.10 if big else -0.42, 0, 0.14 if upper else -0.14)) + direction * length * 0.25) * MM)
+        m4 = (Matrix.Translation((q + Vector((-0.05 if big else -0.14, 0, 0.07 if upper else -0.07)) + direction * length * 0.25) * MM)
               @ direction.to_track_quat("Z", "Y").to_matrix().to_4x4()
               @ Matrix.Diagonal((rad * MM, rad * MM, length * 0.6 * MM, 1.0)))
         me = bpy.data.meshes.new("tmp_tooth")
@@ -792,7 +915,7 @@ def add_teeth(prof, coll, prefix, sex):
 FIN_ID = {"caudal": 1, "dorsal": 2, "anal": 3, "pectoral_L": 4, "pectoral_R": 5, "pelvic_L": 6, "pelvic_R": 7}
 
 
-def grow_fin(bm, L, faces, fin_id, nseg, place, rays=(6, 0.04)):
+def grow_fin(bm, L, faces, fin_id, nseg, place, rays=(6, 0.04), paired=False):
     """Grow a fin out of body faces, level by level. place(col, side, f) gives each point in mm.
     rays: how many fin rays, and how far (mm) they stand out of the membrane. The rays themselves are
     not in this mesh: the 'Surface detail' modifier raises them after subdivision, from ray_u and ray_amp."""
@@ -801,7 +924,45 @@ def grow_fin(bm, L, faces, fin_id, nseg, place, rays=(6, 0.04)):
     ray_u = lambda v: v[L["col"]] / cmax * (rays[0] - 1)
     for v in {v for f in cur for v in f.verts}:
         v[L["u"]] = ray_u(v)
-    for j in range(1, nseg + 1):
+
+    def tag(v, j):
+        v[L["fin"]], v[L["level"]] = fin_id, j / nseg
+        v[L["u"]], v[L["amp"]] = ray_u(v), rays[1] * MM
+        if paired:                                       # for the 'Paired fin wear' modifier
+            v[L["grow"]] = (Vector(place(v[L["col"]], 0, 1.0)) - Vector(place(v[L["col"]], 0, 0.0))) * MM
+
+    first = 1
+    if paired:
+        # The base's points carry every third column number. The first level has all the columns; each
+        # base face of the fin's wall meets three of them through four quads (two extra points on the wall).
+        rows = {sd: sorted({v for f in cur for v in f.verts if v[L["side"]] == sd}, key=lambda v: v[L["col"]]) for sd in (1, -1)}
+        inner = [e for f in cur for e in f.edges if all(g in cur for g in e.link_faces) and len(e.link_faces) == 2]
+        bmesh.ops.delete(bm, geom=cur, context="FACES_ONLY")
+        bmesh.ops.delete(bm, geom=list(set(inner)), context="EDGES")
+        fine = {}
+        for sd in (1, -1):
+            fine[sd] = []
+            for m_ in range(cmax + 1):
+                near = rows[sd][min(len(rows[sd]) - 1, (m_ + 1) // 3)]
+                v = bm.verts.new(Vector(place(m_, sd, 1 / nseg)) * MM, near)
+                v[L["col"]], v[L["side"]] = m_, sd
+                tag(v, 1)
+                fine[sd].append(v)
+            for c in range(len(rows[sd]) - 1):
+                a, b = rows[sd][c], rows[sd][c + 1]
+                f0, f1, f2, f3 = fine[sd][3 * c:3 * c + 4]
+                pq = []
+                for k_, fk in ((1, f1), (2, f2)):
+                    w = bm.verts.new((a.co.lerp(b.co, k_ / 3) + fk.co) / 2, a)
+                    w[L["u"]] = fk[L["u"]]
+                    pq.append(w)
+                for quad in ((f0, f1, pq[0], a), (f1, f2, pq[1], pq[0]), (f2, f3, b, pq[1]), (pq[0], pq[1], b, a)):
+                    bm.faces.new(quad)
+        for e in (0, -1):
+            bm.faces.new((rows[1][e], rows[-1][e], fine[-1][e], fine[1][e]))
+        cur = [bm.faces.new((fine[1][m_], fine[1][m_ + 1], fine[-1][m_ + 1], fine[-1][m_])) for m_ in range(cmax)]
+        first = 2
+    for j in range(first, nseg + 1):
         r = bmesh.ops.extrude_face_region(bm, geom=cur)
         left = [f for f in cur if f.is_valid]
         if left:
@@ -809,8 +970,17 @@ def grow_fin(bm, L, faces, fin_id, nseg, place, rays=(6, 0.04)):
         cur = [g for g in r["geom"] if isinstance(g, bmesh.types.BMFace)]
         for v in (g for g in r["geom"] if isinstance(g, bmesh.types.BMVert)):
             v.co = Vector(place(v[L["col"]], v[L["side"]], j / nseg)) * MM
-            v[L["fin"]], v[L["level"]] = fin_id, j / nseg
-            v[L["u"]], v[L["amp"]] = ray_u(v), rays[1] * MM
+            tag(v, j)
+
+
+def fine_base(base, n0):
+    """A paired fin's base points, filled in for all the fin's columns (three to each column of the body)."""
+    out = {}
+    for sd in (1, -1):
+        for m_ in range(3 * (n0 - 1) + 1):
+            i = min(m_ // 3, n0 - 2)
+            out[(m_, sd)] = base[(i, sd)].lerp(base[(i + 1, sd)], m_ / 3 - i)
+    return out
 
 
 def thin(f, start, end=0.05):
@@ -866,38 +1036,61 @@ def add_fins(bm, L, rings, prof, sex):
 
     for side, sign in (("L", 1), ("R", -1)):
         mk = (lambda k: k) if sign > 0 else (lambda k: (N - k) % N)   # mirror an index to the right side
-        # pectoral: base runs up the side just behind the gill opening
-        ip = idx(0.276)
-        cols = list(range(at_angle(-4), at_angle(22) + 1))
+        # pectoral: the base runs up the side behind the gill opening, from about a third of an eye's radius
+        # above the eye's centre to most of a radius below it (photos; yabumoto1984 fig. 1), on a scaled lobe
+        ip = idx(0.284)
+        cols = list(range(at_angle(-9), at_angle(13) + 1))
         base, faces = {}, []
         for c, k in enumerate(cols):
+            for ring_i, lobe in ((ip - 2, 0.07), (ip - 1, 0.15), (ip, 0.22), (ip + 1, 0.22)):
+                v = rings[ring_i][mk(k)]
+                out_dir = Vector((0, v.co.y, v.co.z - prof.mid(float(S[ip])) * MM)).normalized()
+                v.co += out_dir * lobe * MM                  # the muscular lobe the fin stands on
             for ring_i, sd in ((ip, 1), (ip + 1, -1)):
                 v = rings[ring_i][mk(k)]
-                out_dir = Vector((0, v.co.y, v.co.z - prof.mid(0.276) * MM)).normalized()
-                v.co += out_dir * 0.22 * MM                  # the muscular lobe the fin stands on
-                v[L["col"]], v[L["side"]] = c, sd
-                base[(c, sd)] = v.co / MM
+                v[L["col"]], v[L["side"]] = 3 * c, sd
+        ends = set()
+        for kk in (cols[0] - 2, cols[0] - 1, cols[-1] + 1, cols[-1] + 2):
+            for ri in range(ip - 2, ip + 4):
+                ends.add(rings[ri][mk(kk)])
+        for ri in (ip - 2, ip - 1, ip + 2, ip + 3):
+            for kk in (cols[0], cols[0] + 1, cols[-1] - 1, cols[-1]):
+                ends.add(rings[ri][mk(kk)])
+        ends = [v for v in ends if v.is_valid and v[L["part"]] == 0 and v[L["fin"]] == 0]
+        for _ in range(3):
+            bmesh.ops.smooth_vert(bm, verts=ends, factor=0.5, use_axis_x=True, use_axis_y=True, use_axis_z=True)
+        for c, k in enumerate(cols):                         # read the base after the smoothing round it
+            base[(c, 1)], base[(c, -1)] = rings[ip][mk(k)].co / MM, rings[ip + 1][mk(k)].co / MM
+        base = fine_base(base, len(cols))
         for k0, k1 in zip(cols[:-1], cols[1:]):
             q = [rings[ip][mk(k0)], rings[ip][mk(k1)], rings[ip + 1][mk(k1)], rings[ip + 1][mk(k0)]]
             faces.append(bm.faces.get(q))
 
-        def place_pec(col, sd, f, base=base, sign=sign, n=len(cols)):
+        def place_pec(col, sd, f, base=base, sign=sign, n=3 * (len(cols) - 1) + 1):
             t = col / (n - 1)
             mid = (base[(col, 1)] + base[(col, -1)]) / 2
-            el, out = math.radians(lerp(-26, 40, t)), math.radians(30)
+            # at rest the fin lies swept back along the side, its upper edge rising a little (photos: 11-19
+            # degrees) and its rays fanned through about 40 degrees
+            el, out = math.radians(lerp(-22, 16, t)), math.radians(16)
             d = Vector((-math.cos(out) * math.cos(el), sign * math.sin(out) * math.cos(el), math.sin(el)))
             tan = (base[(min(col + 1, n - 1), 1)] - base[(max(col - 1, 0), 1)]).normalized()
             nrm = d.cross(tan).normalized()
             if nrm.x < 0:
                 nrm = -nrm
-            ln = interp([0.42, 0.52, 0.63, 0.74, 0.84, 0.93, 1.0, 1.0, 0.93, 0.78], t) * 0.192 * SL * p["pectoral"]
+            # the upper rays are the longest, so the fin ends in a point at its upper rear corner and its
+            # rear edge slants forward toward the belly
+            ln = interp([0.50, 0.58, 0.66, 0.74, 0.82, 0.89, 0.95, 0.99, 1.0, 0.93], t) * 0.192 * SL * p["pectoral"]
             half = (base[(col, 1)] - base[(col, -1)]).length / 2
             k = float(smoothstep(f / 0.3))
-            start = mid + (base[(col, sd)] - mid) * (1 - k)        # the base's own width fades into the sheet
-            ray = col % 2 == 0
-            return start + d * ln * f * ray_len("pectoral", col, ray, prof.p) + nrm * sd * thin(f, half, 0.03) * k
+            start = mid + ((base[(col, sd)] - mid) * (1 - k) if sd else Vector())   # the base's own width fades into the sheet
+            u = t * 9                                        # across the fin, counted in rays
+            j = min(int(u), 8)
+            tip = lerp(ray_len("pectoral", j, True, prof.p), ray_len("pectoral", j + 1, True, prof.p), u - j)
+            notch = 1 - ray_len("pectoral", 100 + j, False, prof.p)
+            reach = tip - 0.4 * notch * math.sin(math.pi * (u - j)) ** 2       # the membrane dips between rays
+            return start + d * ln * f * reach + nrm * sd * thin(f, half, 0.03) * k
 
-        grow_fin(bm, L, faces, FIN_ID[f"pectoral_{side}"], 8, place_pec, rays=(10, 0.055))
+        grow_fin(bm, L, faces, FIN_ID[f"pectoral_{side}"], 8, place_pec, rays=(10, 0.07), paired=True)
 
         # pelvic: base runs along the belly, off the centre line; longer in females
         i0, i1 = idx(0.492), idx(0.522)
@@ -907,12 +1100,13 @@ def add_fins(bm, L, rings, prof, sex):
             for k, sd in ((kb, 1), (ka, -1)):
                 v = rings[i][k]
                 v.co.z -= 0.12 * MM
-                v[L["col"]], v[L["side"]] = i - i0, sd
+                v[L["col"]], v[L["side"]] = 3 * (i - i0), sd
                 base[(i - i0, sd)] = v.co / MM
             if i < i1:
                 faces.append(bm.faces.get((rings[i][ka], rings[i][kb], rings[i + 1][kb], rings[i + 1][ka])))
+        base = fine_base(base, i1 - i0 + 1)
 
-        def place_pel(col, sd, f, base=base, sign=sign, n=i1 - i0 + 1):
+        def place_pel(col, sd, f, base=base, sign=sign, n=3 * (i1 - i0) + 1):
             t = col / (n - 1)
             mid = (base[(col, 1)] + base[(col, -1)]) / 2
             a = math.radians(lerp(40, 14, t))
@@ -923,11 +1117,11 @@ def add_fins(bm, L, rings, prof, sex):
             ln = interp([0.8, 1.0, 1.0, 0.9, 0.78, 0.6], t) * (0.107 if M else 0.124) * SL * p["pelvic"]
             half = (base[(col, 1)] - base[(col, -1)]).length / 2
             k = float(smoothstep(f / 0.3))
-            start = mid + (base[(col, sd)] - mid) * (1 - k)
-            ray = col % 2 == 0
-            return start + d * ln * f * ray_len("pelvic", col, ray, prof.p) + nrm * sd * thin(f, half, 0.03) * k
+            start = mid + ((base[(col, sd)] - mid) * (1 - k) if sd else Vector())
+            ray = col % 3 == 0
+            return start + d * ln * f * (1 - 0.4 * (1 - ray_len("pelvic", col, ray, prof.p))) + nrm * sd * thin(f, half, 0.03) * k
 
-        grow_fin(bm, L, faces, FIN_ID[f"pelvic_{side}"], 6, place_pel, rays=(6, 0.045))
+        grow_fin(bm, L, faces, FIN_ID[f"pelvic_{side}"], 6, place_pel, rays=(6, 0.045), paired=True)
 
 
 def add_vent(bm, L, rings, prof, sex):
@@ -944,8 +1138,6 @@ def add_vent(bm, L, rings, prof, sex):
 
 
 def make_fish(sec, sex="F", params=None, coll_name="medaka", prefix="medaka"):
-    if sex == "M" and "belly_mm" not in (params or {}):
-        params = dict(params or {}, belly_mm=0.3)
     """Body mesh with head features and fins, plus the eyes. Returns the pieces the skeleton needs."""
     p = dict(DEFAULTS)
     p.update(params or {})
@@ -963,9 +1155,21 @@ def make_fish(sec, sex="F", params=None, coll_name="medaka", prefix="medaka"):
         pts = [prof.point(float(s_i), float(TH[k])) for k in range(half + 1)]
         arc = np.concatenate([[0.0], np.cumsum([(b_ - a_).length for a_, b_ in zip(pts[:-1], pts[1:])])])
         table.append(arc / arc[-1])
+    if p["trunk_length"] != 1.0:
+        for v in bm.verts:
+            v.co.x = prof.warp_x(v.co.x / MM) * MM
+    eye_c = [c_ for c_, _ in feat["eyes"].values()]
+    gill_floor = {v for f in bm.faces if f.material_index == 2 for v in f.verts}
     for v in bm.verts:
         skin_ = v[L["part"]] == 0 and v[L["fin"]] == 0
-        v[L["scale"]] = 0.022 * MM * p["scales"] if skin_ else 0.0
+        v[L["seed"]] = int(p["seed"])
+        s_v = v[L["s"]]
+        q_mm = v.co / MM
+        on = float(smoothstep((s_v - 0.12) / 0.05))
+        on *= min(float(smoothstep(((q_mm - c_).length - 1.2 * feat["eye_radius_mm"]) / (0.5 * feat["eye_radius_mm"]))) for c_ in eye_c)
+        throat = float(smoothstep((math.sin(v[L["theta"]]) + 0.75) / 0.3))
+        on *= throat + (1 - throat) * float(smoothstep((s_v - 0.21) / 0.04))
+        v[L["scale"]] = 0.022 * MM * p["scales"] * on if (skin_ and v not in gill_floor) else 0.0
         kf = ((v[L["theta"]] + math.pi / 2) / (2 * math.pi) * N) % N
         kf = min(kf, N - kf)
         row = table[int(np.argmin(np.abs(S - v[L["s"]])))]
@@ -1018,8 +1222,8 @@ CONTROLS = {
     "anal_fold": (0.0, -0.6, 1, "anal fin: as dorsal_fold"),
     "fin_wave_deg": (0.0, 0, 30, "dorsal and anal rays lean side to side in a travelling wave"),
     "caudal_spread": (0.0, -1, 1, "tail fin: 1 fanned wide, -1 closed"),
-    "pec_sweep_L_deg": (0.0, -30, 60, "left pectoral: swing away from the body (negative: against it)"),
-    "pec_sweep_R_deg": (0.0, -30, 60, "right pectoral: as left"),
+    "pec_sweep_L_deg": (0.0, -14, 75, "left pectoral: swing away from the body (negative: against it)"),
+    "pec_sweep_R_deg": (0.0, -14, 75, "right pectoral: as left"),
     "pec_lift_L_deg": (0.0, -40, 40, "left pectoral: raise or lower the whole fin"),
     "pec_lift_R_deg": (0.0, -40, 40, "right pectoral: as left"),
     "pec_twist_L_deg": (0.0, -60, 60, "left pectoral: turn about the fin's own long axis"),
@@ -1141,7 +1345,7 @@ def build_rig(fish):
             eb.parent, eb.use_connect = arm.edit_bones[parent], connect
         return eb
 
-    axis = lambda s: Vector((-s * SL, 0, 0.0)) * MM
+    axis = lambda s: Vector((prof.warp_x(-s * SL), 0, 0.0)) * MM
     neck = axis(CHAIN_BOUNDS[1])
     bone("root", neck, neck + Vector((0, 0, 2.0)) * MM, normal=(0, 1, 0))
     bone("head", neck, axis(0.0), "root")
@@ -1162,7 +1366,7 @@ def build_rig(fish):
             bone(r["b"], r["mid"], r["tail"], r["a"], True, normal=r["normal"])
     c = prof.caudal
     for r, u in enumerate(CAUDAL_U):
-        pt = lambda f: Vector((-SL - c["length"] * f, 0, c["zmid"] + u * caudal_half_height(prof, f))) * MM
+        pt = lambda f: Vector((prof.warp_x(-SL - c["length"] * f), 0, c["zmid"] + u * caudal_half_height(prof, f))) * MM
         bone(f"caudal_ray{r + 1}_a", pt(0.04), pt(0.5), CHAIN_NAMES[-1], normal=(0, 1, 0))
         bone(f"caudal_ray{r + 1}_b", pt(0.5), pt(1.0), f"caudal_ray{r + 1}_a", True, normal=(0, 1, 0))
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -1188,7 +1392,7 @@ def build_rig(fish):
             for j, x in between(list(CAUDAL_U), u):
                 w[f"caudal_ray{j + 1}_a"], w[f"caudal_ray{j + 1}_b"] = x * (1 - stalk) * (1 - wb), x * (1 - stalk) * wb
         else:
-            w = head_weights(chain_weights(-p.x / SL), p, v[lay["part"]], v[lay["theta"]], v[lay["ring"]], prof, feat)
+            w = head_weights(chain_weights(prof.unwarp_s(p.x)), p, v[lay["part"]], v[lay["theta"]], v[lay["ring"]], prof, feat)
         W[v.index] = w
     bm.free()
     groups = {}
@@ -1202,7 +1406,7 @@ def build_rig(fish):
         ob.vertex_groups.new(name=follows).add(list(range(len(ob.data.vertices))), 1.0, "REPLACE")
     teeth, tg = fish["teeth"], {}
     for i, (q, upper) in enumerate(fish["tooth_roots"]):
-        for name, x in head_weights({"head": 1.0}, q + Vector((0, 0, 0.05 if upper else -0.05)), 2, 0.0, 0.0, prof, feat).items():
+        for name, x in head_weights({"head": 1.0}, q, 2, math.pi / 2 if upper else -math.pi / 2, 0.0, prof, feat).items():
             if x > 1e-4:
                 if name not in tg:
                     tg[name] = teeth.vertex_groups.new(name=name)
@@ -1259,7 +1463,7 @@ def build_rig(fish):
         for j, r in enumerate(rs):
             u = (j - (len(rs) - 1) / 2) / ((len(rs) - 1) / 2)
             a, b = r["a"], r["b"]
-            drive(a, 2, f"{sense(a, 2, (0, 0, 1))}radians(14)*{u:.3f}*PS", ("PS",))
+            drive(a, 2, f"{sense(a, 2, (0, 0, 1))}radians(20)*{u:.3f}*PS", ("PS",))
             drive(b, 0, f"{sense(b, 0, (0, sign, 0))}radians(PC)", ("PC",))
         base = f"pelvic_base_{side}"
         drive(base, 0, f"{sense(base, 0, (0, sign * 0.6, -1))}radians(PV)", ("PV",))
@@ -1272,6 +1476,9 @@ def build_rig(fish):
         mm.use_axis = (False, True, False)
         mm.use_clip, mm.use_mirror_merge, mm.merge_threshold = True, True, 1e-7
         mm.use_mirror_vertex_groups = True
+        if ob is body:
+            wear = ob.modifiers.new("Paired fin wear", "NODES")
+            wear.node_group = fin_wear_nodes()
         am = ob.modifiers.new("Skeleton", "ARMATURE")
         am.object = rig
         sm_ = ob.modifiers.new("Subdivision", "SUBSURF")
@@ -1281,6 +1488,58 @@ def build_rig(fish):
     arm.display_type = "STICK"
     rig.show_in_front = True
     return rig
+
+
+def fin_wear_nodes():
+    """Geometry nodes, run on the mirrored cage before the skeleton: the right pectoral and pelvic fins get
+    their own ray lengths and membrane notches, so the two sides of a fish do not wear identically.
+    Each column of a right fin is lengthened or shortened along its ray by a random share, by the fish's seed."""
+    g = bpy.data.node_groups.get("medaka_fin_wear")
+    if g:
+        g.nodes.clear()
+    else:
+        g = bpy.data.node_groups.new("medaka_fin_wear", "GeometryNodeTree")
+        g.is_modifier = True
+        g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+        g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N_, lk = g.nodes, g.links.new
+
+    def attr(name, kind):
+        n = N_.new("GeometryNodeInputNamedAttribute")
+        n.data_type = kind
+        n.inputs["Name"].default_value = name
+        return n.outputs["Attribute"]
+
+    gi, go = N_.new("NodeGroupInput"), N_.new("NodeGroupOutput")
+    rnd = N_.new("FunctionNodeRandomValue")
+    rnd.data_type = "FLOAT"
+    for s_ in rnd.inputs:
+        if s_.type == "VALUE" and s_.name in ("Min", "Max"):
+            s_.default_value = -0.05 if s_.name == "Min" else 0.03
+    lk(attr("col", "INT"), rnd.inputs["ID"])
+    lk(attr("fish_seed", "INT"), rnd.inputs["Seed"])
+    value = next(o for o in rnd.outputs if o.type == "VALUE")
+    pos, sep = N_.new("GeometryNodeInputPosition"), N_.new("ShaderNodeSeparateXYZ")
+    lk(pos.outputs[0], sep.inputs[0])
+    right = N_.new("ShaderNodeMath")
+    right.operation = "LESS_THAN"
+    lk(sep.outputs["Y"], right.inputs[0])
+    right.inputs[1].default_value = 0.0
+    m1, m2 = N_.new("ShaderNodeMath"), N_.new("ShaderNodeMath")
+    m1.operation = m2.operation = "MULTIPLY"
+    lk(value, m1.inputs[0]); lk(attr("fin_level", "FLOAT"), m1.inputs[1])
+    lk(m1.outputs[0], m2.inputs[0]); lk(right.outputs[0], m2.inputs[1])
+    flip = N_.new("ShaderNodeVectorMath")
+    flip.operation = "MULTIPLY"
+    lk(attr("fin_grow", "FLOAT_VECTOR"), flip.inputs[0])
+    flip.inputs[1].default_value = (1.0, -1.0, 1.0)
+    sc = N_.new("ShaderNodeVectorMath")
+    sc.operation = "SCALE"
+    lk(flip.outputs[0], sc.inputs[0]); lk(m2.outputs[0], sc.inputs["Scale"])
+    sp = N_.new("GeometryNodeSetPosition")
+    lk(gi.outputs["Geometry"], sp.inputs["Geometry"]); lk(sc.outputs[0], sp.inputs["Offset"])
+    lk(sp.outputs[0], go.inputs[0])
+    return g
 
 
 def surface_detail_nodes():
@@ -1338,7 +1597,8 @@ def surface_detail_nodes():
 
     # Scales: two interleaved lattices of rounded, overlapping plates, each highest at its free rear edge.
     # About 30 along the side from the gill opening to the tail base (asai2011 counts 29-33 in the lateral
-    # series) and SCALE_ROWS rows from belly line to back line. They start behind the head and stop where the tail fin's rays begin.
+    # series) and SCALE_ROWS rows from belly line to back line. scale_amp says where they are (not the snout, round the eye or under the throat); they stop where
+    # the tail fin's rays begin.
     s_, samp = attr("s"), attr("scale_amp")
     a_ = math_("MULTIPLY", s_, 1 / 0.026)
     b_ = attr("scale_v")
@@ -1354,7 +1614,7 @@ def surface_detail_nodes():
         return math_("MULTIPLY", dome, tilt)
 
     plate = math_("MAXIMUM", plates(0.0, 0.0), plates(0.5, 0.5))
-    where = math_("MULTIPLY", step(s_, 0.225, 0.275), math_("SUBTRACT", 1.0, step(s_, 0.985, 1.0)))
+    where = math_("SUBTRACT", 1.0, step(s_, 0.985, 1.0))
     h = math_("ADD", h, math_("MULTIPLY", math_("MULTIPLY", math_("SUBTRACT", plate, 0.35), where), samp))
     nrm = N_.new("GeometryNodeInputNormal")
     sc = N_.new("ShaderNodeVectorMath")
@@ -1413,9 +1673,10 @@ def jaw_bones(bone, prof, feat):
     SL = prof.SL
     top, bot = (float(v) for v in prof.curves(JAW_JOINT_S)[:2])
     joint = Vector((-JAW_JOINT_S * SL, 0, bot + 0.25 * (top - bot)))
-    bone("jaw", joint * MM, Vector((-0.1, 0, mouth_line(prof, 0.004) - 0.1)) * MM, "head", normal=(0, 0, 1))
+    m0, k_ = mouth_curve(prof, 0.0), SL / 35.64
+    bone("jaw", joint * MM, Vector((m0.x + MOUTH["jut"] * k_, 0, m0.z - 0.1 * k_)) * MM, "head", normal=(0, 0, 1))
     t45 = float(prof.curves(0.045)[0])
-    bone("upper_jaw", Vector((-0.045 * SL, 0, t45 - 0.2)) * MM, Vector((-0.1, 0, mouth_line(prof, 0.004) + 0.1)) * MM, "head")
+    bone("upper_jaw", Vector((-0.045 * SL, 0, t45 - 0.2)) * MM, Vector((m0.x, 0, m0.z + 0.1 * k_)) * MM, "head")
     b23, b07 = float(prof.curves(0.23)[1]), float(prof.curves(0.07)[1])
     bone("hyoid", Vector((-0.23 * SL, 0, b23 + 0.6)) * MM, Vector((-0.07 * SL, 0, b07 + 0.4)) * MM, "head")
     for side, th in (("L", 0.0), ("R", math.pi)):
@@ -1433,24 +1694,36 @@ def head_weights(w, p, part, theta, ring, prof, feat):
         return w
     sc = max(0.004, min(s_eff, 1.0))
     top, bot = (float(v) for v in prof.curves(sc)[:2])
-    zm = mouth_line(prof, max(0.004, min(s_eff, GAPE)))
+    zm = mouth_line(prof, max(0.0, s_eff))
     special, rest = {}, 1.0
-    if s_eff < 0.12:
-        lower = float(smoothstep((zm - p.z) / (0.05 if part else 0.4) + 0.5))
+    elev = math.degrees(math.atan2(p.z - (top + bot) / 2, abs(p.y) + 1e-6))
+    if part:
+        # lips and the inside of the mouth go with the lip they were built on; further in, the floor of the
+        # mouth moves exactly as the skin of the throat under it does (so the two never cross) and the roof
+        # stays with the head
+        lower = float(smoothstep(0.5 - 4.0 * math.sin(theta)))
+        hfrac = lower * float(smoothstep((s_eff - 0.015) / 0.02))
+        elev = -90.0 * lower + 90.0 * (1 - lower)
+    else:
+        lower = float(smoothstep((zm - p.z) / 0.4 + 0.5))
         hfrac = min(1.0, max(0.0, (zm - p.z) / max(zm - bot, 1e-6)))
-        edge = 0.028 + 0.035 * hfrac                       # the jaw's rear edge slopes back toward the hinge
-        special["jaw"] = lower * (1 - float(smoothstep((s_eff - (edge - 0.016)) / (0.035 + 0.06 * hfrac))))
+    if s_eff < 0.12:
+        # the lower jaw turns about its hinge (JAW_JOINT_S); nothing behind the hinge turns with it, or it
+        # would swing up into the head. Its rear edge slopes: further back low down than at the mouth's corner.
+        s0 = 0.010 + 0.015 * hfrac
+        special["jaw"] = lower * (1 - float(smoothstep((s_eff - s0) / 0.030)))
         special["upper_jaw"] = (1 - lower) * (1 - float(smoothstep(s_eff / 0.03))) * 0.7
         rest -= special["jaw"] + special["upper_jaw"]
-    elev = math.degrees(math.atan2(p.z - (top + bot) / 2, abs(p.y) + 1e-6))
     wh = (float(smoothstep((-elev - 35) / 35)) * float(smoothstep((s_eff - 0.030) / 0.05))
           * (1 - float(smoothstep((s_eff - 0.15) / 0.09))) * 0.85) * rest
     special["hyoid"] = wh
     rest -= wh
     ig_ring = float(S[feat["gill_ring"]])
     if 0.165 < ring <= ig_ring + 1e-6 and part == 0:
-        e2 = abs(math.degrees(math.asin(max(-1.0, min(1.0, math.sin(theta))))))
-        wg = float(smoothstep((ring - 0.165) / (ig_ring - 0.165))) * (1 - float(smoothstep((e2 - 40) / 40))) * rest
+        e2 = math.degrees(math.asin(max(-1.0, min(1.0, math.sin(theta)))))
+        # the cover swings out about its upper edge: no swing above the top of the opening, less under the throat
+        reach = (1 - float(smoothstep((e2 - 2) / 16))) if e2 > 0 else (1 - float(smoothstep((-e2 - 40) / 40)))
+        wg = float(smoothstep((ring - 0.165) / (ig_ring - 0.165))) * reach * rest
         special["gill_L" if math.cos(theta) > 0 else "gill_R"] = wg
         rest -= wg
     out = {k: x * rest for k, x in w.items()}
@@ -1548,10 +1821,10 @@ def animate(fish):
     keys("turn_deg", (0, 0), (3.1, 0), (3.7, 38), (4.6, 24), (5.3, 0), (12, 0))
     # pectorals: sculling while hovering, pressed back in the cruise, flared to brake
     keys("pec_beat_deg", (0, 16), (3.2, 16), (3.8, 8), (5.6, 0), (7.8, 0), (8.6, 10), (9.6, 18), (12, 16))
-    for side, turn_out in (("L", 35), ("R", -5)):            # the fin on the inside of the turn swings out
-        keys(f"pec_sweep_{side}_deg", (0, 12), (3.1, 12), (3.7, turn_out), (4.8, 10), (5.7, -22), (7.6, -22), (8.2, 48), (9.0, 30), (10.0, 12), (12, 12))
+    for side, turn_out in (("L", 48), ("R", 8)):             # the fin on the inside of the turn swings out
+        keys(f"pec_sweep_{side}_deg", (0, 26), (3.1, 26), (3.7, turn_out), (4.8, 24), (5.7, -10), (7.6, -10), (8.2, 62), (9.0, 44), (10.0, 26), (12, 26))
         keys(f"pec_twist_{side}_deg", (0, 0), (7.6, 0), (8.2, 35), (9.2, 10), (10, 0), (12, 0))
-    keys("pec_spread", (0, 0.3), (5.6, -0.5), (7.6, -0.5), (8.2, 1.0), (9.5, 0.4), (12, 0.3))
+    keys("pec_spread", (0, 0.5), (5.6, -0.4), (7.6, -0.4), (8.2, 1.0), (9.5, 0.6), (12, 0.5))
     keys("pec_curl_deg", (0, 0), (7.8, 0), (8.3, 18), (9.3, 0), (12, 0))
     # median fins: relaxed, tucked for the cruise, raised for braking and the bite
     keys("dorsal_fold", (0, 0.1), (5.4, 0.1), (6.0, 0.55), (7.6, 0.55), (8.3, -0.45), (10.0, -0.2), (12, 0.1))
