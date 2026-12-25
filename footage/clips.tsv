@@ -1,0 +1,18 @@
+# Clips cut from fetched footage for labelling. Tab-separated: name, source, start, seconds, split.
+# source is a name from sources.tsv; start is HH:MM:SS within it; split is train, val or test.
+# Each row becomes <data dir>/clips/<name>/00000.jpg ... plus clip.json.
+#
+# medaka-tub-28 is one fixed-camera scene, so the splits are blocks of time with gaps between
+# them: train 02:00-28:00, val 30:00-36:00, test 38:00-45:00. The first two minutes (feeding)
+# and 10:30-12:00 (the tub is disturbed) are not used.
+# name	source	start	seconds	split
+tub28-train-0300	medaka-tub-28	00:03:00	10	train
+tub28-train-0730	medaka-tub-28	00:07:30	10	train
+tub28-train-1300	medaka-tub-28	00:13:00	10	train
+tub28-train-1730	medaka-tub-28	00:17:30	10	train
+tub28-train-2200	medaka-tub-28	00:22:00	10	train
+tub28-train-2630	medaka-tub-28	00:26:30	10	train
+tub28-val-3100	medaka-tub-28	00:31:00	10	val
+tub28-val-3500	medaka-tub-28	00:35:00	10	val
+tub28-test-3930	medaka-tub-28	00:39:30	20	test
+tub28-test-4330	medaka-tub-28	00:43:30	20	test
