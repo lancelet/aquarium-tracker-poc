@@ -1,4 +1,4 @@
-# Image for GPU work on hercules: auto-labelling and, later, training.
+# Image for GPU work on hercules: the marking worker and, later, training.
 # Built and run by scripts/in-docker.sh. The base image is pinned by digest and
 # the Python packages by version, so a rebuild gives the same environment.
 FROM pytorch/pytorch:2.15.0-cuda13.2-cudnn9-runtime@sha256:924707fa828f821c9a82d987b405675df6369eee5ce368aece6757b025ffcde5

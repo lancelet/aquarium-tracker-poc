@@ -22,7 +22,7 @@ the host's loopback only, so reach it through an SSH tunnel.
 Usage (on the GPU machine):
   AQT_PUBLISH_PORT=8765 scripts/in-docker.sh python -m aqt.worker \\
       --video /data/raw/shrimp-stream-a.mkv --start 120 --duration 20 \\
-      --out /data/marked/a-120 [--init /data/.../reviewed.json]
+      --out /data/marked/a-120 [--init /data/.../labels.json]
 """
 
 import argparse

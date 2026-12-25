@@ -2,7 +2,7 @@
 # Run a command in the project's GPU container, building the image if needed.
 #
 # Usage:  scripts/in-docker.sh <command> [args...]
-#   e.g.  scripts/in-docker.sh python -m aqt.detect_trial --help
+#   e.g.  scripts/in-docker.sh python -m aqt.render --help
 #
 # Inside the container:
 #   /work      this checkout, read-only
