@@ -9,9 +9,13 @@
 # Must be run from a clean git checkout; the commit is recorded in each sidecar.
 # ALLOW_DIRTY=1 bypasses that for throwaway local runs.
 #
+# A row whose start and end are both "-" fetches the whole video.
+#
 # Re-running is safe: clips that are already present are checksum-verified and
-# skipped. Video-only streams are fetched (no audio), preferring VP9 at up to
-# 2160p. Override with FOOTAGE_FORMAT_SORT if needed.
+# skipped. Video-only streams are fetched (no audio), preferring standard
+# dynamic range VP9 at up to 2160p (HDR versions need tone mapping before
+# they look right as ordinary images). Override with FOOTAGE_FORMAT_SORT if
+# needed.
 
 set -euo pipefail
 
@@ -22,7 +26,7 @@ load_env
 sources="${1:-$repo_root/footage/sources.tsv}"
 data_dir="${AQUARIUM_DATA_DIR:-$repo_root/data}"
 raw_dir="$data_dir/raw"
-format_sort="${FOOTAGE_FORMAT_SORT:-res:2160,fps,vcodec:vp9}"
+format_sort="${FOOTAGE_FORMAT_SORT:-res:2160,fps,hdr:sdr,vcodec:vp9}"
 
 # Keep in sync with the devShell packages in flake.nix.
 require_tools git yt-dlp ffmpeg ffprobe deno jq sha256sum
@@ -63,7 +67,14 @@ fetch_clip() {
     return 1
   fi
 
-  echo "fetching $name  $url  $start-$end"
+  # "-" for both start and end means the whole video.
+  local section=() span="whole video"
+  if [[ "$start" != "-" ]]; then
+    section=(--download-sections "*$start-$end")
+    span="$start-$end"
+  fi
+
+  echo "fetching $name  $url  $span"
   local tmp
   tmp="$(mktemp -d "$raw_dir/.fetch-$name.XXXXXX")"
   # shellcheck disable=SC2064
@@ -73,7 +84,7 @@ fetch_clip() {
     --no-playlist \
     --format 'bv*' \
     --format-sort "$format_sort" \
-    --download-sections "*$start-$end" \
+    "${section[@]}" \
     --remux-video mkv \
     --write-info-json \
     --no-progress \
@@ -104,7 +115,9 @@ fetch_clip() {
     '{
       name: $name,
       source: {
-        url: $url, start: $start, end: $end,
+        url: $url,
+        start: (if $start == "-" then null else $start end),
+        end: (if $end == "-" then null else $end end),
         id: $info[0].id, title: $info[0].title, channel: $info[0].channel,
         upload_date: $info[0].upload_date, license: $info[0].license,
         source_duration_s: $info[0].duration
@@ -148,6 +161,11 @@ while IFS=$'\t' read -r name url start end || [[ -n "$name" ]]; do
   [[ -z "$name" || "$name" == \#* ]] && continue
   if [[ -z "$url" || -z "$start" || -z "$end" ]]; then
     echo "error: malformed row for '$name' in $sources (need name, url, start, end)" >&2
+    failures=$((failures + 1))
+    continue
+  fi
+  if [[ "$start" == "-" && "$end" != "-" || "$start" != "-" && "$end" == "-" ]]; then
+    echo "error: row for '$name' in $sources: start and end must both be times or both be \"-\"" >&2
     failures=$((failures + 1))
     continue
   fi

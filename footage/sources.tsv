@@ -1,4 +1,5 @@
-# Footage to fetch. Tab-separated: name, url, start, end (HH:MM:SS within the source video).
+# Footage to fetch. Tab-separated: name, url, start, end.
+# start and end are HH:MM:SS within the source video, or both "-" for the whole video.
 # Each row becomes <data dir>/raw/<name>.mkv plus a <name>.json sidecar.
 # name	url	start	end
-shrimp-stream-a	https://www.youtube.com/watch?v=wxJwuYFFYQI	03:00:00	03:10:00
+medaka-tub-28	https://www.youtube.com/watch?v=m82JTCydr9I	-	-
