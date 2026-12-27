@@ -57,6 +57,7 @@ V1 = runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bu
 # fin_ragged: 0 gives ruler-neat fins; 1 gives ray tips of uneven length standing past the membrane, as in life.
 DEFAULTS = dict(depth=1.0, width=1.0, belly_mm=0.3, tail_stalk_depth=1.0, eye=1.0,
                 dorsal=1.0, anal=1.0, pectoral=1.0, pelvic=1.0, caudal=1.0, fin_ragged=1.0, scales=1.0, trunk_length=1.0, seed=0,
+                lips=1.0,                               # how full the lips are: 1 as in the close-up photographs, 0.6 thin, 1.4 puffy
                 anal_start=0.610)                       # where the anal fin begins (asai2011: about 61% of SL)
 
 
@@ -196,12 +197,17 @@ class Profile:
         s = np.clip(np.asarray(s, dtype=float), 0.0, 1.0)
         u, p = np.sqrt(s), self.p
         deep = 1 + (p["depth"] - 1) * smoothstep((s - 0.10) / 0.25)     # the trunk deepens; the head keeps its size
-        h = self._height(s) * deep * (1 + (p["tail_stalk_depth"] - 1) * smoothstep((s - 0.80) / 0.20))
+        # the tail stalk of a fresh fish is about 10% of SL deep at its narrowest (asai2011); the scanned,
+        # preserved one has shrunk to 8%
+        stalk = (1 + 0.20 * smoothstep((s - 0.78) / 0.20)) * (1 + (p["tail_stalk_depth"] - 1) * smoothstep((s - 0.80) / 0.20))
+        h = self._height(s) * deep * stalk
         # the body is laid out about a straight axis at z = 0 (the backbone: the dark mid-side line of a live
         # fish is straight). The back's height above that axis is measured from a levelled photo of a live
         # fish; the scan and the drawings are of dead fish, which sag at the head and tail.
         top = self._back(u) * self.SL / 35.64
         top = top + (deep - 1) * 0.35 * h
+        fresh = 1 + 0.20 * smoothstep((s - 0.78) / 0.20)
+        top = top + 0.5 * h * (1 - 1 / fresh)                             # the stalk's extra depth is shared above and below
         bot = top - h - p["belly_mm"] * np.exp(-((s - 0.40) / 0.16) ** 2)
         w = np.maximum(self._wide(u) * self.SL / 35.64 * p["width"] * self._round_front(s), 0.2)
         grid, h_zw, h_nu, h_nl = self._head
@@ -250,14 +256,17 @@ class Profile:
 # The mouth, in mm at SL 35.64, read off close-up photos (refs/photos.tsv group 1). It is upturned: the lips
 # meet just under the top of the snout tip and the line between them runs back and down to the corners.
 MOUTH = dict(half_width=1.45,       # corner to centre plane: the mouth is about two thirds as wide as the head
-             depth=0.70,            # how far behind the front of the lips the corners sit
+             depth=0.58,            # how far behind the front of the lips the corners sit
              front=-0.05,           # where the lips meet at the front, behind the tip of the lower lip
-             below_top=0.23,        # ... and how far under the top of the snout tip
-             drop=0.65,             # the corners sit this far below the front
-             upper=0.22, lower=0.36,    # height of the upper and of the lower lip at the front
-             jut=0.15)              # the lower lip stands this far ahead of the upper (parenti2008)
+             below_top=0.45,        # ... and how far under the top of the snout tip
+             drop=0.44,             # the corners sit this far below the front (the cleft slopes as on the live head close-up,
+                                    # but the lips close over its rear part: the corner itself does not show)
+             upper=0.42, lower=0.50,    # height of the upper and of the lower lip at the front: the snout ends blunt,
+                                        # 1.4 mm tall at the lips on the live head close-up, most of that lip
+             jut=0.05)              # the lower lip stands this far ahead of the upper (parenti2008)
 GAPE = (MOUTH["depth"] - MOUTH["front"]) / 35.64     # how far back the corners of the mouth sit, as a fraction of SL
-S_GILL = 0.226      # rear edge of the gill cover at mid-side
+S_GILL = 0.255      # rear edge of the gill cover at mid-side: head length is about 26% of SL (asai2011), and the
+                    # gills run back to about 28% in the CT atlas (weinhardt2018 fig. 4a)
 
 
 def ring_shift(s, th):
@@ -268,8 +277,8 @@ def ring_shift(s, th):
     # the ring at the gill cover's rear edge sweeps forward toward the throat and, less, toward the back
     # one broad curve: furthest back just below mid-side, forward to under the eye's rear edge at the throat
     deg = math.degrees(math.asin(max(-1.0, min(1.0, math.sin(th)))))
-    sweep = 0.070 * smoothstep((-deg - 12) / 66) + 0.020 * smoothstep((deg - 2) / 30)
-    gill = -sweep * math.exp(-((s - S_GILL) / 0.095) ** 2)
+    sweep = 0.095 * smoothstep((-deg - 12) / 66) + 0.020 * smoothstep((deg - 2) / 30)
+    gill = -sweep * math.exp(-((s - S_GILL) / 0.11) ** 2)
     return mouth + gill
 
 
@@ -362,7 +371,9 @@ def build_body(prof):
     # the lips meet and is moved up (upper lip) or down (lower lip) and forward or back from there.
     k_, M = SL / 35.64, MOUTH
 
-    def lip_ring(part, fwd_up, fwd_lo, rise, sy=1.0, back=0.0, centre=None, wide=0.0):
+    full = p["lips"]
+
+    def lip_ring(part, fwd_up, fwd_lo, rise, sy=1.0, back=0.0, centre=None, wide=0.0, proud=0.0):
         """fwd_*: how far forward of the line the ring sits, as (at the corner, at the front), mm.
         rise(h): how far above or below the line, given the lip's own height h there. back: mm into the
         mouth. centre: the height the ring is centred on, from the line's height (inside the mouth)."""
@@ -373,10 +384,16 @@ def build_body(prof):
             q = 1 - t * t
             m_ = mouth_curve(prof, t)
             up = sn >= 0
-            lip_h = ((M["upper"] - 0.10 * t) if up else (M["lower"] - 0.12 * t)) * k_
+            # Each jaw carries its own lip: two lobes, the lower the larger, each rounding off before the corner
+            # of the mouth. The corner is not where the lips join: the maxilla lies down the side of the upper
+            # jaw there, under a thin fold of skin (yabumoto1984 fig. 1; kim2012 figs. 2-3). The upper jaw does
+            # not slide forward in this fish (parenti2008: non-protrusible in beloniforms).
+            lobe = 1.0 if t < 0.50 else max(0.10, math.sqrt(max(0.0, 1 - ((t - 0.50) / 0.50) ** 2)))
+            lip_h = (M["upper"] if up else M["lower"]) * k_ * (0.5 + 0.5 * full) * lobe
             a_, b_ = fwd_up if up else fwd_lo
-            x = m_.x + (a_ + (b_ - a_) * q - back) * k_
-            y = math.copysign(m_.y * sy + wide * k_ * t, c) if abs(c) > 1e-9 else 0.0
+            x = m_.x + (a_ + (b_ - a_) * q - back + proud * (full - 1) * q) * k_
+            out = (wide + proud * (full - 1)) * lobe - (0.07 * (1 - lobe) if wide else 0.0)    # the fold at the corner lies sunk
+            y = math.copysign(m_.y * sy + out * k_ * t, c) if abs(c) > 1e-9 else 0.0
             zc = m_.z if centre is None else centre(m_.z)
             pts.append((x, y, zc + (1 if up else -1) * rise(lip_h) * abs(sn) ** 0.6))
             ss.append(max(0.0005, -x / SL))
@@ -385,7 +402,8 @@ def build_body(prof):
     # skin rings; the first is the outer edge of the lips
     for i, s in enumerate(S):
         if i == 0:
-            rings.append(lip_ring(0, (-0.12, -0.14), (-0.10, 0.10), lambda h: 1.12 * h, wide=0.10))
+            # (the lips' outer edge lies in a groove: each lip is a roll standing proud of the snout and the chin)
+            rings.append(lip_ring(0, (-0.11, -0.13), (-0.10, 0.02), lambda h: 1.15 * h, wide=0.06))
             continue
         sw = [min(1.0, max(0.004, s + ring_shift(s, th))) for th in TH]
         rings.append(ring([prof.point(sw[k], TH[k]) for k in range(N)], sw, ring=s))
@@ -394,17 +412,24 @@ def build_body(prof):
 
     first = rings[0]
     gap = lambda h: 0.012 * k_
-    lip0 = lip_ring(1, (-0.04, 0.0), (-0.04, M["jut"] + 0.07), lambda h: 0.5 * h, wide=0.05)   # the swell of each lip
+    roll = lip_ring(1, (0.0, 0.03), (0.0, M["jut"] + 0.07), lambda h: 0.86 * h, wide=0.15, proud=0.12)   # the roll of each lip, proud of the groove behind it
+    lip0 = lip_ring(1, (0.02, 0.05), (0.02, M["jut"] + 0.06), lambda h: 0.45 * h, wide=0.14, proud=0.10)       # its swell, turning in to the line
     lip = lip_ring(1, (0.0, 0.0), (0.0, M["jut"] - 0.07), gap)                                   # where they close
     lip_in = lip_ring(2, (0.0, 0.0), (0.0, 0.0), gap, sy=0.93, back=0.25)
     # the mouth's cavity runs back and down, under the eyes
     cav1 = lip_ring(2, (0, 0), (0, 0), lambda h: 0.24 * k_, sy=0.85, back=1.00, centre=lambda z: 0.55 * z + 0.02 * k_)
     cav2 = lip_ring(2, (0, 0), (0, 0), lambda h: 0.34 * k_, sy=0.45, back=2.00, centre=lambda z: 0.30 * z - 0.45 * k_)
     cav3 = lip_ring(2, (0, 0), (0, 0), lambda h: 0.28 * k_, sy=0.35, back=2.90, centre=lambda z: 0.20 * z - 0.85 * k_)
-    for a, b in ((lip0, first), (lip, lip0), (lip_in, lip), (cav1, lip_in), (cav2, cav1), (cav3, cav2)):
+    # ... and on into the throat, which add_head_features carries back to the gills (weinhardt2018 figs. 2, 4)
+    cav4 = lip_ring(2, (0, 0), (0, 0), lambda h: 0.34 * k_, sy=0.40, back=4.20, centre=lambda z: 0.20 * z - 0.95 * k_)
+    for a, b in ((roll, first), (lip0, roll), (lip, lip0), (lip_in, lip), (cav1, lip_in), (cav2, cav1), (cav3, cav2), (cav4, cav3)):
         skin(a, b)
-    for v in coons_cap(bm, cav3):
-        v[L["part"]], v[L["s"]] = 2, 0.09
+    crease = bm.edges.layers.float.get("crease_edge") or bm.edges.layers.float.new("crease_edge")
+    for a, b in zip(first, first[1:] + first[:1]):           # the groove round the lips is a crease, not a soft hollow
+        e = bm.edges.get((a, b))
+        if e is not None:
+            e[crease] = 0.35
+    prof.throat = cav4
     prof.mouth = [(k, v.co / MM, math.sin(TH[k]) > 0) for k, v in enumerate(lip_in)]
     for rg, lift in ((cav1, 0.12), (cav2, 0.20)):          # tongue: a low ridge on the floor of the mouth
         for k in [N - 4 + i for i in range(4)] + list(range(5)):
@@ -556,7 +581,7 @@ def add_head_features(bm, L, rings, prof):
             v[L["theta"]], v[L["ring"]], v[L["part"]] = src[L["theta"]], src[L["ring"]], 0
 
         prev_ring = loop
-        for frac, mat in ((0.90, 0), (0.74, 1), (0.50, 1)):  # a rim of skin, then the clear cornea
+        for frac, mat in ((0.90, 1), (0.74, 1), (0.50, 1)):  # clear right out to the socket's rim, as the eye is seen from above too
             cur = []
             for i in range(nr):
                 nv = bm.verts.new(dome(i, frac))
@@ -574,6 +599,13 @@ def add_head_features(bm, L, rings, prof):
             f.material_index = 1
             if f.normal.dot(d) < 0:
                 f.normal_flip()
+        # the rim is a creased loop: under subdivision it then follows its own points (a true circle) and
+        # not the uneven corners where the surrounding grid of skin meets it
+        on_rim = set(loop)
+        for v in loop:
+            for e in v.link_edges:
+                if e.other_vert(v) in on_rim:
+                    e[crease] = 1.0
         # even out the skin just outside the new rim
         near1 = {o for v in loop for e in v.link_edges for o in (e.other_vert(v),)} - held
         near2 = {o for v in near1 for e in v.link_edges for o in (e.other_vert(v),)} - held - set(loop)
@@ -670,6 +702,94 @@ def add_head_features(bm, L, rings, prof):
         out = Vector((0, v.co.y / MM, v.co.z / MM - zc)).normalized()
         v.co += out * (1 - w) * 1.05 * MM
 
+    # The throat and the gill chamber. The mouth's cavity runs on back as the pharynx, whose floor and sides
+    # open into the chamber under the gill cover, and that opens to the outside at the slit: water taken in
+    # at the mouth leaves past the gills, as in life. The pharynx ends at the gullet, which is closed.
+    opened = band[3:-3]
+    row_f, row_b = [], []                                  # the floor's front and rear edges, in step
+    for j in range(len(opened) + 1):
+        if j == 0:
+            pair = [v for v in opened[0].verts if v not in opened[1].verts]
+        elif j == len(opened):
+            pair = [v for v in opened[-1].verts if v not in opened[-2].verts]
+        else:
+            pair = [v for v in opened[j - 1].verts if v in opened[j].verts]
+        assert len(pair) == 2, "gill slit floor is not a strip"
+        if j == 0:                                         # the front edge is the one under the gill cover's rim
+            rim = set(front)
+            pair.sort(key=lambda v: 0 if any(e.other_vert(v) in rim for e in v.link_edges) else 1)
+        elif bm.edges.get((row_f[-1], pair[0])) is None:   # after that, each edge is followed along
+            pair.reverse()
+        row_f.append(pair[0])
+        row_b.append(pair[1])
+    kv = [ks[3 + j] for j in range(len(opened))] + [(ks[len(band) - 4] + 1) % N]
+    at_k = {k: j for j, k in enumerate(kv)}
+    k_top = kv[-1]                                         # the opening's upper end on the left; its mirror on the right
+
+    def pharynx(row, deep, along):
+        pts = {}
+        for k, v in zip(kv, row):
+            q = v.co / MM
+            inward = Vector((0, -q.y, prof.mid(v[L["s"]]) - q.z))
+            pts[k] = q + (inward.normalized() * deep if inward.length > 1e-6 else Vector()) + Vector((along, 0, 0))
+        end = pts[k_top]
+        span = N - 2 * k_top
+        for k in range(k_top + 1, N - k_top):              # the roof: an arch from one end over to the other
+            a = math.pi * (k - k_top) / span
+            pts[k] = Vector((end.x, end.y * math.cos(a), end.z + 1.5 * math.sin(a)))
+        vs = []
+        for k in range(N):
+            v = bm.verts.new(pts[k] * MM)
+            v[L["s"]], v[L["theta"]], v[L["part"]], v[L["ring"]] = max(0.0005, -pts[k].x / SL), TH[k], 2, float(S[0])
+            vs.append(v)
+        return vs
+
+    def between(a, b, f):
+        vs = []
+        for k in range(N):
+            q = a[k].co.lerp(b[k].co, f)
+            v = bm.verts.new(q)
+            v[L["s"]], v[L["theta"]], v[L["part"]], v[L["ring"]] = max(0.0005, -q.x / MM / SL), TH[k], 2, float(S[0])
+            vs.append(v)
+        return vs
+
+    ph_a, ph_b = pharynx(row_f, 0.45, 0.35), pharynx(row_b, 0.45, -0.35)   # the slit is narrow; the chamber behind it is not
+    m1, m2 = between(prof.throat, ph_a, 0.22), between(prof.throat, ph_a, 0.60)   # stays narrow until it is behind the eyes
+    # the four gill arches (weinhardt2018 fig. 4): bars standing in the pharynx just ahead of where it opens,
+    # each running from the floor near the middle up the side wall and onto the roof
+    prof.gill_arches = []
+    for f_ in (0.64, 0.75, 0.86, 0.97):
+        loop = [prof.throat[k].co.lerp(ph_a[k].co, f_) / MM for k in range(N)]
+        mid_ = sum(loop, Vector()) / N
+        prof.gill_arches.append([q + (mid_ - q).normalized() * 0.16 for q in loop[3:k_top + 8]])
+    cen = sum((v.co for v in ph_b), Vector()) / N
+    gullet = []
+    for k in range(N):
+        q = cen + (ph_b[k].co - cen) * 0.35 + Vector((-0.9, 0, 0)) * MM
+        v = bm.verts.new(q)
+        v[L["s"]], v[L["theta"]], v[L["part"]], v[L["ring"]] = -q.x / MM / SL, TH[k], 2, float(S[0])
+        gullet.append(v)
+    for a, b in ((prof.throat, m1), (m1, m2), (m2, ph_a), (ph_b, gullet)):
+        for k in range(N):
+            bm.faces.new((a[k], a[(k + 1) % N], b[(k + 1) % N], b[k]))
+    for k in range(N):                                     # the pharynx's own wall, where it does not open
+        if not (k in at_k and (k + 1) % N in at_k and at_k[(k + 1) % N] == at_k[k] + 1):
+            bm.faces.new((ph_a[k], ph_a[(k + 1) % N], ph_b[(k + 1) % N], ph_b[k]))
+    for v in coons_cap(bm, gullet):
+        v[L["part"]], v[L["s"]] = 2, float(gullet[0][L["s"]])
+    bmesh.ops.delete(bm, geom=opened, context="FACES_ONLY")
+    across = [bm.edges.get((a, b)) for a, b in zip(row_f[1:-1], row_b[1:-1])]
+    bmesh.ops.delete(bm, geom=[e for e in across if e is not None], context="EDGES")
+    walls = []
+    for j in range(len(kv) - 1):                           # the chamber's walls, from the pharynx out to the slit
+        k, k1 = kv[j], kv[j + 1]
+        walls.append(bm.faces.new((ph_a[k], ph_a[k1], row_f[j + 1], row_f[j])))
+        walls.append(bm.faces.new((ph_b[k1], ph_b[k], row_b[j], row_b[j + 1])))
+    walls.append(bm.faces.new((ph_a[kv[0]], row_f[0], row_b[0], ph_b[kv[0]])))
+    walls.append(bm.faces.new((ph_a[kv[-1]], ph_b[kv[-1]], row_b[-1], row_f[-1])))
+    for f in walls:
+        f.material_index = 2                               # gills
+
     def groove(s_at, ks, depth, thick):
         """A shallow crease: one band of faces behind the ring at s_at, pressed in."""
         i = int(np.argmin(np.abs(S - s_at)))
@@ -682,8 +802,8 @@ def add_head_features(bm, L, rings, prof):
     # cheek crease (the front edge of the gill cover's plate): a crescent behind and below the eye,
     # following the same sweep as the gill opening
     left = list(range(at_angle(-75), at_angle(8)))
-    groove(float(S[ig - 7]), left, 0.03, 0.04)
-    groove(float(S[ig - 7]), [N - 1 - k for k in left], 0.03, 0.04)
+    groove(0.180, left, 0.03, 0.04)                     # a third of an eye's width behind the eye
+    groove(0.180, [N - 1 - k for k in left], 0.03, 0.04)
 
     def groove_along(k, i0, i1, depth, thick):
         """A shallow crease running along the body: the faces between points k and k+1, rings i0..i1."""
@@ -782,11 +902,12 @@ def ring_eyeball(Re, R, phi_i, n=8, n_iris=5, n_ball=16):
             f = bm.faces.new((a_[k], a_[(k + 1) % m_], b_[(k + 1) % m_], b_[k]))
             f.material_index = mat
 
-    z_p = zi + 0.04 * R * (1 - PUPIL_FRACTION)
-    prev = cap(lambda x, y: (x * rp, y * rp, z_p), 2)
-    for k in range(1, n_iris + 1):                           # iris: a shallow cone out to the ball
-        tt = PUPIL_FRACTION + (1 - PUPIL_FRACTION) * k / n_iris
-        cur = ring(ri * tt, zi + 0.04 * R * (1 - tt))
+    # As the CT sections show it (weinhardt2018, fig. 2 a1 and b1): the iris is a flat sheet across the mouth of
+    # the eye cup, lying just under the cornea, and the ball of the lens stands forward through the pupil.
+    z_i, r_o, rp = zi + IRIS_FORWARD * Re, ri * IRIS_REACH, ri * IRIS_REACH * PUPIL_SHARE
+    prev = cap(lambda x, y: (x * rp, y * rp, z_i + LENS_PROUD * Re * (1 - x * x - y * y)), 2)
+    for k in range(1, n_iris + 1):
+        cur = ring(rp + (r_o - rp) * k / n_iris, z_i)
         band(prev, cur, 1)
         prev = cur
     for k in range(1, n_ball + 1):                           # the ball, round to the rear cap
@@ -803,6 +924,12 @@ def ring_eyeball(Re, R, phi_i, n=8, n_iris=5, n_ball=16):
     last = cap(rear, 0)
     bmesh.ops.remove_doubles(bm, verts=prev + last, dist=1e-9)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    # The pupil is a square patch of faces drawn out to a disc: left to itself, subdivision pulls its edge in at
+    # the patch's four corners. Creased, the edge is subdivided as a curve of its own and stays round.
+    crease = bm.edges.layers.float.get("crease_edge") or bm.edges.layers.float.new("crease_edge")
+    for e in bm.edges:
+        if {f.material_index for f in e.link_faces} == {1, 2}:
+            e[crease] = 1.0
     return bm
 
 
@@ -810,7 +937,10 @@ EYE_SMOOTH = 3
 # Scale rows between the belly line and the back line, each side. Rows are 0.020 of SL apart on three
 # photos (two males, one live), which is 13-14 rows round a fish of ordinary depth; 11-12 of them show from the side.
 SCALE_ROWS = 14
-IRIS_DEG, PUPIL_FRACTION = 50.0, 0.50      # iris edge as an angle from the eye's axis; pupil as a share of the iris
+# (The iris fills the opening in the skin: on the live head close-up only a hairline of dark shows round it,
+# and the pupil is 0.42-0.45 of it across. At 85% of a narrower cup it left a broad band of bare ball in view.)
+IRIS_FORWARD, IRIS_REACH, PUPIL_SHARE, LENS_PROUD = 0.15, 0.95, 0.52, 0.19    # shares of the eye's radius, the cup's mouth, the iris
+IRIS_DEG, PUPIL_FRACTION = 62.0, 0.50      # iris edge as an angle from the eye's axis; pupil as a share of the iris
 
 
 def add_eyes(feat, coll, prefix):
@@ -870,7 +1000,7 @@ def add_eyes(feat, coll, prefix):
             for j in range(4):
                 bm.faces.new((rows[i][j], rows[(i + 1) % nr][j], rows[(i + 1) % nr][(j + 1) % 4], rows[i][(j + 1) % 4]))
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
-        finish(bm, f"{prefix}_orbit_{side}", [flat_material("medaka_orbit", (0.03, 0.025, 0.025, 1), Roughness=0.6)], "head", local=False)
+        finish(bm, f"{prefix}_orbit_{side}", [flat_material("medaka_orbit", (0.16, 0.14, 0.12, 1), Roughness=0.6)], "head", local=False)
     return out
 
 
@@ -908,6 +1038,40 @@ def add_teeth(prof, coll, prefix, sex):
     ob = bpy.data.objects.new(prefix + "_teeth", me)
     coll.objects.link(ob)
     return ob, roots
+
+
+def add_gills(prof, coll, prefix):
+    """The gill arches: four bars each side, each with its curtain of filaments trailing back toward the gill
+    opening. One closed strip per arch; the filaments' own comb is left to the shading."""
+    k_ = prof.SL / 35.64
+    section = [(0.07, 0.0), (0.03, 0.07), (-0.05, 0.06), (-0.20, 0.03), (-0.32, 0.0), (-0.20, -0.03), (-0.05, -0.06), (0.03, -0.07)]
+    bm = bmesh.new()
+    for pts in prof.gill_arches:
+        rows = []
+        for i, q in enumerate(pts):
+            tan = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+            fwd = Vector((1, 0, 0))
+            fwd = (fwd - tan * fwd.dot(tan)).normalized()
+            side = tan.cross(fwd)
+            thin_ = 0.55 + 0.45 * math.sin(math.pi * i / (len(pts) - 1))       # the arch tapers to both ends
+            rows.append([bm.verts.new((q + (fwd * a + side * b) * thin_ * k_) * MM) for a, b in section])
+        for r0, r1 in zip(rows[:-1], rows[1:]):
+            for j in range(8):
+                bm.faces.new((r0[j], r0[(j + 1) % 8], r1[(j + 1) % 8], r1[j]))
+        for r, flip in ((rows[0], True), (rows[-1], False)):
+            for quad in ((0, 1, 2, 7), (7, 2, 3, 6), (6, 3, 4, 5)):
+                vs = [r[j] for j in quad]
+                bm.faces.new(vs[::-1] if flip else vs)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    me = bpy.data.meshes.new(prefix + "_gill_arches")
+    bm.to_mesh(me)
+    bm.free()
+    for poly in me.polygons:
+        poly.use_smooth = True
+    me.materials.append(flat_material("medaka_gills", (0.55, 0.08, 0.08, 1), Roughness=0.4))
+    ob = bpy.data.objects.new(prefix + "_gill_arches", me)
+    coll.objects.link(ob)
+    return ob
 
 
 # -------------------------------------------------------------------- fins
@@ -1029,16 +1193,16 @@ def add_fins(bm, L, rings, prof, sex):
 
     if M:
         median_fin("dorsal", 0.775, 0.861, K_BACK, True, [0.70, 0.95, 1.0, 1.0, 0.98, 0.80], (58, 76), 0.189 * p["dorsal"], 6, notch=True)
-        median_fin("anal", p["anal_start"], 0.905, K_BELLY, False, [0.55, 0.9, 1.0, 0.98, 0.96, 0.94, 0.92, 0.90, 0.88], (40, 58), 0.178 * p["anal"], 19)
+        median_fin("anal", p["anal_start"], 0.876, K_BELLY, False, [0.55, 0.9, 1.0, 0.98, 0.96, 0.94, 0.92, 0.90, 0.88], (40, 58), 0.178 * p["anal"], 19)
     else:
         median_fin("dorsal", 0.775, 0.850, K_BACK, True, [0.75, 1.0, 1.0, 0.92, 0.80, 0.62], (58, 76), 0.139 * p["dorsal"], 6)
-        median_fin("anal", p["anal_start"], 0.895, K_BELLY, False, [0.6, 0.95, 1.0, 0.92, 0.84, 0.76, 0.66, 0.55, 0.42], (42, 60), 0.138 * p["anal"], 19)
+        median_fin("anal", p["anal_start"], 0.862, K_BELLY, False, [0.6, 0.95, 1.0, 0.92, 0.84, 0.76, 0.66, 0.55, 0.42], (42, 60), 0.138 * p["anal"], 19)
 
     for side, sign in (("L", 1), ("R", -1)):
         mk = (lambda k: k) if sign > 0 else (lambda k: (N - k) % N)   # mirror an index to the right side
         # pectoral: the base runs up the side behind the gill opening, from about a third of an eye's radius
         # above the eye's centre to most of a radius below it (photos; yabumoto1984 fig. 1), on a scaled lobe
-        ip = idx(0.284)
+        ip = idx(0.296)
         cols = list(range(at_angle(-9), at_angle(13) + 1))
         base, faces = {}, []
         for c, k in enumerate(cols):
@@ -1140,6 +1304,8 @@ def add_vent(bm, L, rings, prof, sex):
 def make_fish(sec, sex="F", params=None, coll_name="medaka", prefix="medaka"):
     """Body mesh with head features and fins, plus the eyes. Returns the pieces the skeleton needs."""
     p = dict(DEFAULTS)
+    if sex == "M":
+        p["width"] = 0.95                                   # males are a little narrower (asai2011: 15.8% against 16.7%)
     p.update(params or {})
     prof = Profile(sec, p)
     bm, L, rings = build_body(prof)
@@ -1168,7 +1334,7 @@ def make_fish(sec, sex="F", params=None, coll_name="medaka", prefix="medaka"):
         on = float(smoothstep((s_v - 0.12) / 0.05))
         on *= min(float(smoothstep(((q_mm - c_).length - 1.2 * feat["eye_radius_mm"]) / (0.5 * feat["eye_radius_mm"]))) for c_ in eye_c)
         throat = float(smoothstep((math.sin(v[L["theta"]]) + 0.75) / 0.3))
-        on *= throat + (1 - throat) * float(smoothstep((s_v - 0.21) / 0.04))
+        on *= throat + (1 - throat) * float(smoothstep((s_v - 0.235) / 0.04))
         v[L["scale"]] = 0.022 * MM * p["scales"] * on if (skin_ and v not in gill_floor) else 0.0
         kf = ((v[L["theta"]] + math.pi / 2) / (2 * math.pi) * N) % N
         kf = min(kf, N - kf)
@@ -1177,6 +1343,8 @@ def make_fish(sec, sex="F", params=None, coll_name="medaka", prefix="medaka"):
     report = {"verts": len(bm.verts), "faces": len(bm.faces),
               "non_quads": sum(1 for f in bm.faces if len(f.verts) != 4),
               "open_or_bad_edges": sum(1 for e in bm.edges if not e.is_manifold),
+              # faces either side of an edge must run round it in opposite senses, or the surface has a twist in it
+              "twisted_edges": sum(1 for e in bm.edges if len(e.link_loops) == 2 and e.link_loops[0].vert == e.link_loops[1].vert),
               "volume_mm3": round(bm.calc_volume() / MM ** 3, 1),
               "stray_points": sum(1 for v in bm.verts if v[L["fin"]] == 0 and abs(v.co.y) / MM > 0.12 * prof.SL)}
     coll = bpy.data.collections.get(coll_name)
@@ -1193,7 +1361,8 @@ def make_fish(sec, sex="F", params=None, coll_name="medaka", prefix="medaka"):
     me.materials.append(V1["material"]("medaka_body", Roughness=0.35))
     me.materials.append(flat_material("medaka_eye_cover", (1, 1, 1, 0.12), Roughness=0.0, IOR=1.34,
                                       **{"Transmission Weight": 1.0}))
-    me.materials.append(flat_material("medaka_gills", (0.55, 0.08, 0.08, 1), Roughness=0.4))
+    # the gill chamber's lining is pale; the red is the gills themselves (the arches)
+    me.materials.append(flat_material("medaka_gill_lining", (0.72, 0.52, 0.48, 1), Roughness=0.4))
     body = bpy.data.objects.new(prefix + "_body", me)
     coll.objects.link(body)
     body["SL_mm"], body["sex"] = prof.SL, sex
@@ -1201,6 +1370,7 @@ def make_fish(sec, sex="F", params=None, coll_name="medaka", prefix="medaka"):
         body["param_" + k] = v
     eyes = add_eyes(feat, coll, prefix)
     teeth, tooth_roots = add_teeth(prof, coll, prefix, sex)
+    eyes.append((add_gills(prof, coll, prefix), "head"))    # fixed to the head, like the eyes' sockets
     return {"body": body, "eyes": eyes, "prof": prof, "feat": feat, "report": report, "coll": coll, "prefix": prefix, "sex": sex, "teeth": teeth, "tooth_roots": tooth_roots}
 
 
@@ -1246,6 +1416,13 @@ CONTROLS = {
     "eye_yaw_R_deg": (0.0, -25, 25, "right eye: turn forward (+) or back"),
     "eye_pitch_R_deg": (0.0, -20, 20, "right eye: turn up (+) or down"),
 }
+# Each ray of the dorsal, anal and tail fins can also be set alone, to lay a fin exactly as one fish holds it. These
+# are lists on the skeleton, one number a ray, counted from the front (tail fin: from the bottom):
+#     <fin>_ray_deg       turn of the whole ray in the fin's plane, added to the fold or spread
+#                         (dorsal, anal: positive lays it back; tail: positive turns it upward)
+#     <fin>_ray_bend_deg  the same turn, of the ray's outer half only: a curved ray
+#     <fin>_ray_len       length of the ray, 1 as built
+RAY_CONTROLS = {"dorsal": RAYS["dorsal"], "anal": RAYS["anal"], "caudal": N_CAUDAL}
 VAR = {"A": "swim_bend_deg", "F": "swim_freq_hz", "W": "swim_wavelength", "T": "turn_deg", "DF": "dorsal_fold",
        "AF": "anal_fold", "FW": "fin_wave_deg", "CS": "caudal_spread", "SWL": "pec_sweep_L_deg",
        "SWR": "pec_sweep_R_deg", "LFL": "pec_lift_L_deg", "LFR": "pec_lift_R_deg", "TWL": "pec_twist_L_deg",
@@ -1415,6 +1592,8 @@ def build_rig(fish):
     for k, (val, lo, hi, tip) in CONTROLS.items():
         rig[k] = float(val)
         rig.id_properties_ui(k).update(min=lo, max=hi, soft_min=lo, soft_max=hi, description=tip)
+    for fin, n in RAY_CONTROLS.items():
+        rig[fin + "_ray_deg"], rig[fin + "_ray_bend_deg"], rig[fin + "_ray_len"] = [0.0] * n, [0.0] * n, [1.0] * n
 
     def sense(name, i, want, lever=None):
         """'' or '-': the sign that makes a positive turn about the bone's own axis i move its tip toward `want`."""
@@ -1422,17 +1601,24 @@ def build_rig(fish):
         lever = Vector(lever) if lever is not None else Vector(m3.col[1])
         return "" if Vector(m3.col[i]).cross(lever).dot(Vector(want)) >= 0 else "-"
 
-    def drive(name, i, expr, names):
-        """Turn the bone about its own axis i (0 X, 1 Y along the bone, 2 Z) by expr radians."""
+    def drive(name, i, expr, names, own=(), what="rotation_euler"):
+        """Turn the bone about its own axis i (0 X, 1 Y along the bone, 2 Z) by expr radians. `own`: further
+        variables as (name, path on the skeleton), for a ray's own controls."""
         pb = rig.pose.bones[name]
         pb.rotation_mode = "XYZ"
-        d = pb.driver_add("rotation_euler", i).driver
+        d = pb.driver_add(what, i).driver
         d.type = "SCRIPTED"
-        for var in names:
+        for var, path in [(v, f'["{VAR[v]}"]') for v in names] + list(own):
             dv = d.variables.new()
             dv.name, dv.type = var, "SINGLE_PROP"
-            dv.targets[0].id, dv.targets[0].data_path = rig, f'["{VAR[var]}"]'
+            dv.targets[0].id, dv.targets[0].data_path = rig, path
         d.expression = expr
+
+    def own_ray(fin, j, a, b, toward):
+        """The ray's own length and bend; returns the variable that carries its own turn, for the caller's driver."""
+        drive(a, 1, "RL", (), own=(("RL", f'["{fin}_ray_len"][{j}]'),), what="scale")
+        drive(b, 2, f"{sense(b, 2, toward)}radians(RB)", (), own=(("RB", f'["{fin}_ray_bend_deg"][{j}]'),))
+        return (("RD", f'["{fin}_ray_deg"][{j}]'),)
 
     wave = lambda s: f"sin(2*pi*(F*frame/24-{s:.3f}/W))"
     mids = [(CHAIN_BOUNDS[i] + CHAIN_BOUNDS[i + 1]) / 2 for i in range(1, len(CHAIN_NAMES))]
@@ -1442,14 +1628,14 @@ def build_rig(fish):
         share = gain / sum(gains)
         drive(name, 2, f"{sg}(radians(A)*{gain:.3f}*{wave(sm)}-radians(T)*{share:.4f})", ("A", "F", "W", "T"))
     for name, var, fold_to, deg in (("dorsal", "DF", (-1, 0, -0.6), 40), ("anal", "AF", (-1, 0, 0.6), 35)):
-        for r in rays[name]["rays"]:
+        for j, r in enumerate(rays[name]["rays"]):
             a, b = r["a"], r["b"]
-            drive(a, 2, f"{sense(a, 2, fold_to)}radians({deg})*{var}", (var,))
+            drive(a, 2, f"{sense(a, 2, fold_to)}(radians({deg})*{var}+radians(RD))", (var,), own=own_ray(name, j, a, b, fold_to))
             for bn, ds in ((a, 0.0), (b, 0.04)):
                 drive(bn, 0, f"{sense(bn, 0, (0, 1, 0))}radians(FW)*{wave(r['s'] + ds)}", ("FW", "F", "W"))
     for r, u in enumerate(CAUDAL_U):
         a, b = f"caudal_ray{r + 1}_a", f"caudal_ray{r + 1}_b"
-        drive(a, 2, f"{sense(a, 2, (0, 0, 1))}radians(16)*{u:.3f}*CS", ("CS",))
+        drive(a, 2, f"{sense(a, 2, (0, 0, 1))}(radians(16)*{u:.3f}*CS+radians(RD))", ("CS",), own=own_ray("caudal", r, a, b, (0, 0, 1)))
         for bn, s_at in ((a, 1.06), (b, 1.16)):
             drive(bn, 0, f"{sense(bn, 0, (0, -1, 0))}radians(A)*1.3*{wave(s_at)}", ("A", "F", "W"))
     for side, sign, ph in (("L", 1, 0.0), ("R", -1, math.pi)):
@@ -1680,7 +1866,7 @@ def jaw_bones(bone, prof, feat):
     b23, b07 = float(prof.curves(0.23)[1]), float(prof.curves(0.07)[1])
     bone("hyoid", Vector((-0.23 * SL, 0, b23 + 0.6)) * MM, Vector((-0.07 * SL, 0, b07 + 0.4)) * MM, "head")
     for side, th in (("L", 0.0), ("R", math.pi)):
-        bone(f"gill_{side}", prof.point(0.165, th) * MM, prof.point(S_GILL - 0.01, th) * MM, "head")
+        bone(f"gill_{side}", prof.point(0.185, th) * MM, prof.point(S_GILL - 0.01, th) * MM, "head")
         c, d = feat["eyes"][side]
         bone(f"eye_{side}", c * MM, (c + d * feat["eye_radius_mm"]) * MM, "head")
 
@@ -1715,15 +1901,15 @@ def head_weights(w, p, part, theta, ring, prof, feat):
         special["upper_jaw"] = (1 - lower) * (1 - float(smoothstep(s_eff / 0.03))) * 0.7
         rest -= special["jaw"] + special["upper_jaw"]
     wh = (float(smoothstep((-elev - 35) / 35)) * float(smoothstep((s_eff - 0.030) / 0.05))
-          * (1 - float(smoothstep((s_eff - 0.15) / 0.09))) * 0.85) * rest
+          * (1 - float(smoothstep((s_eff - 0.17) / 0.09))) * 0.85) * rest
     special["hyoid"] = wh
     rest -= wh
     ig_ring = float(S[feat["gill_ring"]])
-    if 0.165 < ring <= ig_ring + 1e-6 and part == 0:
+    if 0.185 < ring <= ig_ring + 1e-6 and part == 0:
         e2 = math.degrees(math.asin(max(-1.0, min(1.0, math.sin(theta)))))
         # the cover swings out about its upper edge: no swing above the top of the opening, less under the throat
         reach = (1 - float(smoothstep((e2 - 2) / 16))) if e2 > 0 else (1 - float(smoothstep((-e2 - 40) / 40)))
-        wg = float(smoothstep((ring - 0.165) / (ig_ring - 0.165))) * reach * rest
+        wg = float(smoothstep((ring - 0.185) / (ig_ring - 0.185))) * reach * rest
         special["gill_L" if math.cos(theta) > 0 else "gill_R"] = wg
         rest -= wg
     out = {k: x * rest for k, x in w.items()}
@@ -1765,9 +1951,10 @@ def frozen_report(coll):
             continue
         bm = bmesh.new()
         bm.from_mesh(ob.evaluated_get(dg).to_mesh())
+        sheets = "scales" in ob.name                        # scales are open plates: their rims are meant to be open
         out[ob.name] = {"faces": len(bm.faces), "non_quads": sum(1 for f in bm.faces if len(f.verts) != 4),
-                        "bad_edges": sum(1 for e in bm.edges if not e.is_manifold)}
-        if "cornea" not in ob.name and "eye" not in ob.name:
+                        "bad_edges": sum(1 for e in bm.edges if (len(e.link_faces) > 2 or not e.link_faces) if sheets or not e.is_manifold)}
+        if "cornea" not in ob.name and "eye" not in ob.name and "gill" not in ob.name and "_in_" not in ob.name and not sheets:
             total += bm.calc_volume() / MM ** 3
         bm.free()
     out["body_volume_mm3"] = round(total, 1)
@@ -1781,9 +1968,741 @@ def build(sex="F", coll_name="medaka", prefix="medaka", sec=None, **params):
     ns["sec_raw"] = sec
     fish = make_fish(sec, sex, params, coll_name, prefix)
     fish["rig"] = build_rig(fish)
+    fish["inner"] = add_internals(fish)
+    refresh(fish["coll"])
+    fish["scales"] = add_scales(fish)
     refresh(fish["coll"])
     fish["report"]["frozen"] = frozen_report(fish["coll"])
     return fish
+
+
+# ---------------------------------------------------------------- inside
+
+# What shows through a medaka's skin and flesh, laid out from the micro-CT atlas (weinhardt2018 fig. 4a, b): the
+# backbone with its spines and ribs, the brain and spinal cord, the swim bladder under the backbone, the body
+# cavity with liver and gut, and the heart behind the gills. Positions are fractions of the body's own outline, so
+# they follow every shape the body can take; each part bends with the same skeleton as the skin over it.
+VERTEBRAE = 30          # medaka have 28-32
+
+
+def add_internals(fish):
+    prof, coll, prefix, rig = fish["prof"], fish["coll"], fish["prefix"], fish["rig"]
+    SL = prof.SL
+
+    def outline(s):
+        top, bot, w = (float(x) for x in prof.curves(s)[:3])
+        return top, bot, w
+
+    def spot(s, y, z):
+        return Vector((prof.warp_x(-s * SL), y, z)) * MM
+
+    def backbone_z(s):
+        top, bot, _ = outline(s)
+        return top - (0.30 + 0.20 * float(smoothstep((s - 0.45) / 0.35))) * (top - bot)
+
+    def oval(s, zc, hz, hy, n=16, power=2.4):
+        pts = []
+        for k in range(n):
+            a = 2 * math.pi * (k + 0.5) / n
+            c, s_ = math.cos(a), math.sin(a)
+            pts.append(spot(s, hy * math.copysign(abs(c) ** (2 / power), c), zc + hz * math.copysign(abs(s_) ** (2 / power), s_)))
+        return pts
+
+    def skin_rings(bm, rings):
+        """A closed tube through rings of points, capped with quads at both ends."""
+        vs = [[bm.verts.new(q) for q in ring] for ring in rings]
+        n = len(vs[0])
+        for a, b in zip(vs[:-1], vs[1:]):
+            for k in range(n):
+                bm.faces.new((a[k], a[(k + 1) % n], b[(k + 1) % n], b[k]))
+        for end in (vs[0], vs[-1]):
+            if n == 4:
+                bm.faces.new(end)
+            else:
+                coons_cap(bm, end)
+
+    def sweep(bm, path, radius, n=8):
+        """A round tube along a path of points (m)."""
+        side, rings = Vector((0, 1, 0)), []
+        for i, q in enumerate(path):
+            along = (path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]).normalized()
+            side = side - along * side.dot(along)
+            side = side.normalized() if side.length > 1e-6 else along.orthogonal().normalized()
+            up = along.cross(side)
+            r = radius(i / (len(path) - 1)) * MM
+            rings.append([q + (side * math.cos(2 * math.pi * (k + 0.5) / n) + up * math.sin(2 * math.pi * (k + 0.5) / n)) * r for k in range(n)])
+        skin_rings(bm, rings)
+
+    def blob(bm, s0, s1, shape, n=16, steps=9, blunt=0.30, power=2.4):
+        """A rounded body between s0 and s1; shape(s) gives its middle height, half height and half width there."""
+        rings = []
+        for i in range(steps):
+            f = i / (steps - 1)
+            s = s0 + (s1 - s0) * f
+            zc, hz, hy = shape(s)
+            least = blunt if not isinstance(blunt, tuple) else blunt[0] if f < 0.5 else blunt[1]   # front and rear ends
+            fat = max(least, max(0.0, 1 - abs(2 * f - 1) ** 3) ** 0.5)
+            rings.append(oval(s, zc, hz * fat, hy * fat, n, power))
+        skin_rings(bm, rings)
+
+    made = []
+
+    def finish(bm, name, colour, **look):
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+        stale = bpy.data.meshes.get(f"{prefix}_in_{name}")
+        if stale and not stale.users:
+            bpy.data.meshes.remove(stale)
+        me = bpy.data.meshes.new(f"{prefix}_in_{name}")
+        bm.to_mesh(me)
+        bm.free()
+        for poly in me.polygons:
+            poly.use_smooth = True
+        me.materials.append(flat_material("medaka_" + name, colour, **look))
+        ob = bpy.data.objects.new(me.name, me)
+        coll.objects.link(ob)
+        groups = {}
+        for v in me.vertices:                                # the same share of the spine's bones as the skin there
+            for bone, x in chain_weights(prof.unwarp_s(v.co.x / MM)).items():
+                if x > 1e-4:
+                    if bone not in groups:
+                        groups[bone] = ob.vertex_groups.new(name=bone)
+                    groups[bone].add([v.index], x, "REPLACE")
+        ob.parent = rig
+        ob.modifiers.new("Skeleton", "ARMATURE").object = rig
+        sm_ = ob.modifiers.new("Subdivision", "SUBSURF")
+        sm_.levels, sm_.render_levels = 1, 2
+        made.append(ob)
+        return ob
+
+    # backbone: a chain of spool-shaped vertebrae, a spine above each, one below each behind the belly, ribs round it
+    bm = bmesh.new()
+    s_a, s_b = 0.262, 0.985
+    step = (s_b - s_a) / VERTEBRAE
+    thick = lambda s: (0.0048 - 0.0018 * float(smoothstep((s - 0.5) / 0.5))) * SL
+    rings = []
+    for i in range(2 * VERTEBRAE + 1):
+        s = s_a + step * i / 2
+        r = thick(s) * (1.0 if i % 2 == 0 else 0.62)
+        rings.append(oval(s, backbone_z(s), r, r, 8, 2.0))
+    skin_rings(bm, rings)
+
+    def blade(pts, r0, r1):
+        """A thin four-sided spine through the points."""
+        rings_ = []
+        for i, q in enumerate(pts):
+            r = (r0 + (r1 - r0) * i / (len(pts) - 1)) * MM
+            rings_.append([q + Vector((dx, dy, 0)) * r for dx, dy in ((1, 1), (-1, 1), (-1, -1), (1, -1))])
+        skin_rings(bm, rings_)
+
+    for i in range(VERTEBRAE):
+        s = s_a + step * (i + 0.5)
+        top, bot, w = outline(s)
+        zb, r = backbone_z(s), thick(s)
+        up, down = top - zb, zb - bot
+        lean = 0.9 * step
+        blade([spot(s + lean * f, 0, zb + r + (0.62 * up - r) * f) for f in (0.0, 0.5, 1.0)], 0.035, 0.015)
+        if s > 0.61:
+            blade([spot(s + lean * f, 0, zb - r - (0.60 * down - r) * f) for f in (0.0, 0.5, 1.0)], 0.035, 0.015)
+        elif 0.30 < s < 0.51:
+            mid, half = (zb + bot) / 2, 0.5 * down * 0.94
+            reach = 98 - 42 * float(smoothstep((s - 0.38) / 0.13))          # the rear ribs are shorter
+            for sign in (1, -1):
+                pts = []
+                for f in (0.0, 0.2, 0.4, 0.6, 0.8, 1.0):
+                    deg = 14 + reach * f
+                    sf = s + 0.035 * f
+                    hug = 0.83 * (1 - 0.18 * max(0.0, (deg - 75) / 40))     # the belly narrows below mid-side
+                    pts.append(spot(sf, sign * hug * outline(sf)[2] * math.sin(math.radians(deg)), mid + half * math.cos(math.radians(deg))))
+                blade(pts, 0.03, 0.015)
+    finish(bm, "bone", (0.88, 0.86, 0.78, 1), Roughness=0.5)
+
+    # brain, running back into the spinal cord over the backbone
+    bm = bmesh.new()
+    lobes = [(0.086, 0.22, 0.06, 0.010), (0.110, 0.235, 0.10, 0.0150), (0.135, 0.245, 0.115, 0.0155), (0.162, 0.25, 0.135, 0.032),
+             (0.188, 0.25, 0.135, 0.040), (0.215, 0.255, 0.105, 0.029), (0.245, 0.25, 0.05, 0.013)]   # s, depth of middle, half height (of body depth), half width (of SL)
+    eye_c, _ = list(fish["feat"]["eyes"].values())[0]
+    eye_s, eye_R = -eye_c.x / SL, fish["feat"]["eye_radius_mm"]
+
+    def brain_ring(s, fz, hz, hy):
+        top, bot, _ = outline(s)
+        d = top - bot
+        if s > eye_s + 0.85 * eye_R / SL:
+            return oval(s, top - fz * d, hz * d, hy * SL, 8)
+        # between the eyes the forebrain is a slim lobe under the skull roof, clear of the whole sphere each
+        # eyeball turns within, so it stays clear however the eyes are turned
+        for lift in (0.13, 0.115, 0.10, 0.09, 0.08):         # as high as it must go to leave itself some width
+            zc, h = top - lift * d, 0.04 * d
+            half = abs(eye_c.y) - math.sqrt(max(0.0, eye_R ** 2 - (zc - h - eye_c.z) ** 2)) - 0.12
+            if half >= 0.16:
+                break
+        return oval(s, zc, h, min(hy * SL, max(0.08, half)), 8)
+
+    rings = [brain_ring(*lobe) for lobe in lobes]
+    for i in range(1, 25):
+        s = 0.245 + (0.985 - 0.245) * i / 24
+        r = (0.0040 - 0.0022 * i / 24) * SL
+        sit = float(smoothstep((s - 0.245) / 0.05))
+        top, bot, _ = outline(s)
+        zc = (top - 0.25 * (top - bot)) * (1 - sit) + (backbone_z(s) + thick(s) + r + 0.03) * sit
+        rings.append(oval(s, zc, r, r, 8, 2.0))
+    skin_rings(bm, rings)
+    finish(bm, "nerve", (0.85, 0.78, 0.72, 1), Roughness=0.5)
+
+    def cavity(s):
+        """Roof, floor and half width of the body cavity at s."""
+        top, bot, w = outline(s)
+        return backbone_z(s) - thick(s) - 0.03, bot + 0.035 * (top - bot), 0.80 * w
+
+    # swim bladder, hard under the backbone
+    bm = bmesh.new()
+
+    def bladder(s):
+        roof, floor, hw = cavity(s)
+        hz = 0.20 * (roof - floor)
+        return roof - 0.04 - hz, hz, 0.50 * hw
+
+    blob(bm, 0.325, 0.565, bladder)
+    finish(bm, "swim_bladder", (0.80, 0.84, 0.88, 1), Roughness=0.15, Metallic=0.6)
+
+    # the body cavity's lining
+    bm = bmesh.new()
+
+    def lining(s):
+        roof, floor, hw = cavity(s)
+        return (roof + floor) / 2, (roof - floor) / 2, hw
+
+    blob(bm, 0.282, 0.600, lining, steps=14, blunt=(0.84, 0.56), power=2.3)
+    finish(bm, "cavity_lining", (0.25, 0.25, 0.28, 1), Roughness=0.3, Metallic=0.3)
+
+    # liver, at the front of the cavity below the swim bladder
+    bm = bmesh.new()
+
+    def liver(s):
+        roof, floor, hw = cavity(s)
+        return floor + 0.36 * (roof - floor), 0.26 * (roof - floor), 0.62 * hw
+
+    blob(bm, 0.300, 0.365, liver)
+    finish(bm, "liver", (0.45, 0.20, 0.14, 1), Roughness=0.4)
+
+    # gut: back along one side, forward along the other, then back down the middle to the vent
+    bm = bmesh.new()
+
+    def gut_at(s, side, lift):
+        roof, floor, hw = cavity(s)
+        return spot(s, side * hw, floor + lift * (roof - floor))
+
+    course = ([(0.375 + 0.165 * f, 0.34, 0.40) for f in np.linspace(0, 1, 6)] + [(0.555, 0.0, 0.46)]
+              + [(0.540 - 0.130 * f, -0.34, 0.40) for f in np.linspace(0, 1, 5)] + [(0.395, -0.12, 0.26)]
+              + [(0.420 + 0.150 * f, 0.0, 0.17) for f in np.linspace(0, 1, 6)])
+    path = [gut_at(*c) for c in course]
+    bore = 0.11 * (cavity(0.45)[0] - cavity(0.45)[1])
+    sweep(bm, path, lambda f: bore * (1.0 - 0.45 * f), 8)
+    finish(bm, "gut", (0.70, 0.55, 0.35, 1), Roughness=0.5)
+
+    # heart, low down behind the gills
+    bm = bmesh.new()
+
+    def heart(s):
+        top, bot, w = outline(s)
+        return bot + 0.21 * (top - bot), 0.10 * (top - bot), 0.22 * w
+
+    blob(bm, 0.262, 0.292, heart, steps=7)
+    finish(bm, "heart", (0.55, 0.06, 0.06, 1), Roughness=0.35)
+    return made
+
+
+def inner_report(fish):
+    """For each inside part as posed now: how many of its faces cut through the skin (or the mouth and gill
+    chamber, which are the same surface), an eye, or its socket."""
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+
+    def tree_of(ob):
+        ev = ob.evaluated_get(dg)
+        me = ev.to_mesh()
+        tree = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [tuple(pl.vertices) for pl in me.polygons])
+        ev.to_mesh_clear()
+        return tree
+
+    walls = [tree_of(fish["body"])] + [tree_of(ob) for ob, _ in fish["eyes"]]
+    out = {}
+    for ob in fish["inner"]:
+        own = tree_of(ob)
+        out[ob.name.split("_in_")[1].split(".")[0]] = sum(len({a for a, _ in own.overlap(w_)}) for w_ in walls)
+    return out
+
+
+# ------------------------------------------------------------------ scales
+
+# Scales lie in a diamond pattern: along the body one every 2.6% of SL, and the slanting rows 2.0% of SL apart
+# measured up the side, each row set half a scale along from the last (read off four close-up photos of live and
+# fresh fish, refs/photos.tsv; 29-33 scales along the side in asai2011). So the part of a scale that shows is a
+# rounded diamond about 2.6% long and 4% tall. Rows run parallel to the mid-side line and end at the back and
+# belly lines as the body narrows, as they do in life.
+SCALE_LEN, SCALE_ROW = 0.026, 0.020
+COVER_SCALE = 1.35    # the gill cover's plates against the body's scales
+
+
+SCALE_GRID = (11, 13)  # points along and across each scale: enough along to carry the hump of its exposed part
+# An elasmoid scale spreads first and thickens after, by layers laid on underneath, so it is thickest about its
+# middle and thinnest at its growing edge (sire2004). An adult zebrafish scale is 20-30 um thick and 2-3 mm
+# across, about 1% (metz2012); a medaka scale of 1.4 mm would be about 15 um. So the part of a scale that shows
+# is a very low dome, by its own thickness, and not a flat sheet. No measured curvature was found. mm at SL 35.64.
+SCALE_HUMP = 0.015
+SCALE_SLIDE = (0.8, 4 / 3)   # how much shorter or longer a scale's footprint on the skin can become
+
+
+def scale_ends(mesh, feet):
+    """Each scale's points come one after another, row by row from front to rear. Note for every point where its
+    scale's front and rear middle points are, and (given the points on the skin) how far apart those lie."""
+    n, (GA, GB) = len(mesh.vertices), SCALE_GRID
+    mid = (GB - 1) // 2 * GA
+    front = [v // (GA * GB) * GA * GB + mid for v in range(n)]
+    rear = [f_ + GA - 1 for f_ in front]
+    for name, values in (("front_point", front), ("rear_point", rear)):
+        (mesh.attributes.get(name) or mesh.attributes.new(name, "INT", "POINT")).data.foreach_set("value", values)
+    if feet is not None:
+        mesh.attributes.new("rest_length", "FLOAT", "POINT").data.foreach_set("value", [(feet[r_] - feet[f_]).length for f_, r_ in zip(front, rear)])
+
+
+def scale_fit_nodes(body, name):
+    """Geometry nodes that lay every scale on the body as it is posed now. A scale keeps its length: its front
+    is fixed to the skin and the rest is set out from there at full length along the skin, so where the skin has
+    shortened (the inside of a bend) scales overlap more, and where it has stretched, less. Its width and its
+    curve follow the skin. Height above the skin is the stacking rule of add_scales, steepened by as much as the
+    skin has shortened, which keeps the gap between any two overlapping scales what it was at rest. The local
+    stretch is left on the mesh as 'stretch' for shading. One group for each fish, since it names that fish's body."""
+    g = bpy.data.node_groups.get(name)
+    if g:
+        g.nodes.clear()
+    else:
+        g = bpy.data.node_groups.new(name, "GeometryNodeTree")
+        g.is_modifier = True
+        g.interface.new_socket("Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
+        g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    N_ = g.nodes
+    gi, go = N_.new("NodeGroupInput"), N_.new("NodeGroupOutput")
+    info = N_.new("GeometryNodeObjectInfo")
+    info.transform_space = "RELATIVE"
+    info.inputs["Object"].default_value = body
+    skin, own = info.outputs["Geometry"], gi.outputs["Geometry"]
+
+    def put(a, sock):
+        if isinstance(a, (int, float)):
+            sock.default_value = a
+        else:
+            g.links.new(a, sock)
+
+    def math_(op, a, b=None):
+        n = N_.new("ShaderNodeMath")
+        n.operation = op
+        for x, s in zip((a, b), n.inputs):
+            if x is not None:
+                put(x, s)
+        return n.outputs[0]
+
+    def vec(op, a, b=None, scale=None):
+        n = N_.new("ShaderNodeVectorMath")
+        n.operation = op
+        g.links.new(a, n.inputs[0])
+        if b is not None:
+            g.links.new(b, n.inputs[1])
+        if scale is not None:
+            put(scale, n.inputs["Scale"])
+        return n.outputs["Value" if op in ("DOT_PRODUCT", "LENGTH") else "Vector"]
+
+    def attr(name, kind="FLOAT"):
+        n = N_.new("GeometryNodeInputNamedAttribute")
+        n.data_type = kind
+        n.inputs["Name"].default_value = name
+        return n.outputs["Attribute"]
+
+    def at(geo, field, index):
+        n = N_.new("GeometryNodeSampleIndex")
+        n.data_type, n.domain = "FLOAT_VECTOR", "POINT"
+        g.links.new(geo, n.inputs["Geometry"])
+        g.links.new(field, n.inputs["Value"])
+        g.links.new(index, n.inputs["Index"])
+        return n.outputs["Value"]
+
+    where, facing = N_.new("GeometryNodeInputPosition").outputs["Position"], N_.new("GeometryNodeInputNormal").outputs["Normal"]
+    def on_skin(tag, field):
+        total = None
+        for c_ in range(4):
+            part_ = vec("SCALE", at(skin, field, attr(f"skin_{tag}{c_}", "INT")), scale=attr(f"skin_{tag}w{c_}"))
+            total = part_ if total is None else vec("ADD", total, part_)
+        return total
+
+    def clamp01(x):
+        return math_("MINIMUM", math_("MAXIMUM", x, 0.0), 1.0)
+
+    foot = on_skin("", where)
+    front = at(own, foot, attr("front_point", "INT"))
+    run = vec("SUBTRACT", at(own, foot, attr("rear_point", "INT")), front)
+    lo_, hi_ = SCALE_SLIDE
+    stretch = math_("MINIMUM", math_("MAXIMUM", math_("DIVIDE", vec("LENGTH", run), attr("rest_length")), 1 / hi_), 1 / lo_)
+    tighter = math_("DIVIDE", 1.0, stretch)
+    # where the point lies now: along the skin itself, between where it would lie on a shorter footprint, its
+    # own, and a longer one
+    to_short = math_("SUBTRACT", 1.0, clamp01(math_("DIVIDE", math_("SUBTRACT", tighter, lo_), 1 - lo_)))
+    to_long = clamp01(math_("DIVIDE", math_("SUBTRACT", tighter, 1.0), hi_ - 1))
+
+    def slid(field):
+        own_, short_, long_ = on_skin("", field), on_skin("short_", field), on_skin("long_", field)
+        return vec("ADD", vec("ADD", own_, vec("SCALE", vec("SUBTRACT", short_, own_), scale=to_short)),
+                   vec("SCALE", vec("SUBTRACT", long_, own_), scale=to_long))
+
+    out_ = vec("NORMALIZE", slid(facing))
+    # The height rule is read at the place on the skin the point has slid to, so every scale over one spot of
+    # skin measures from the same place and the gaps between them stay as they were at rest. A point that has
+    # slid further back has more scales under it and so stands higher: that is the extra lift on the inside
+    # of a bend.
+    rule_ = attr("h_rule")
+    rule_ = math_("ADD", math_("ADD", rule_, math_("MULTIPLY", math_("SUBTRACT", attr("h_rule_short"), rule_), to_short)),
+                  math_("MULTIPLY", math_("SUBTRACT", attr("h_rule_long"), rule_), to_long))
+    height = math_("ADD", math_("ADD", attr("h_floor"), attr("h_stand")), rule_)
+    place = vec("ADD", slid(where), vec("SCALE", out_, scale=height))
+    setp = N_.new("GeometryNodeSetPosition")
+    g.links.new(own, setp.inputs["Geometry"])
+    g.links.new(place, setp.inputs["Position"])
+    keep = N_.new("GeometryNodeStoreNamedAttribute")
+    keep.data_type, keep.domain = "FLOAT", "POINT"
+    keep.inputs["Name"].default_value = "stretch"
+    g.links.new(setp.outputs["Geometry"], keep.inputs["Geometry"])
+    g.links.new(stretch, keep.inputs["Value"])
+    g.links.new(keep.outputs["Geometry"], go.inputs["Geometry"])
+    return g
+
+
+def add_scales(fish):
+    """Every scale as its own thin plate, front edge tucked under the scales ahead and rear edge standing just
+    proud of them. No two are alike: spacing, size, angle and lift all wander a little, the rows drift, a few
+    scales stand up and the odd one is missing, differently for every fish (seed) and on each side of it."""
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    body, rig, coll, prof, prefix = fish["body"], fish["rig"], fish["coll"], fish["prof"], fish["prefix"]
+    SL, p = prof.SL, prof.p
+    k_ = SL / 35.64
+    detail = body.modifiers.get("Surface detail")
+    if detail:
+        detail.show_viewport = False                        # lay them on the smooth skin
+    refresh(coll)
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = body.evaluated_get(dg)
+    me = ev.to_mesh()
+    nv = len(me.vertices)
+    co = np.empty(nv * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(nv, 3)
+    polys = [tuple(pl.vertices) for pl in me.polygons]
+    tree = BVHTree.FromPolygons([Vector(c) for c in co], polys)
+    amp = np.empty(nv)
+    me.attributes["scale_amp"].data.foreach_get("value", amp)
+    fin = np.empty(nv)
+    me.attributes["fin"].data.foreach_get("value", fin)
+    part = np.empty(nv)
+    me.attributes["part"].data.foreach_get("value", part)
+    amp_on = 0.5 * float(amp.max()) if amp.max() > 0 else 1.0
+
+    # the skin as (distance along, distance round from the mid-side line), left side
+    s_grid = np.arange(0.10, 1.0001, 0.005)
+    angs = np.radians(np.linspace(-90, 90, 73))
+    rows_ = []
+    for s in s_grid:
+        pts = np.array([prof.point(float(s), float(a)) for a in angs])
+        d = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))])
+        rows_.append((pts, d - d[36]))
+
+    def skin_at(s, d):
+        f = (s - s_grid[0]) / 0.005
+        i = int(min(max(f, 0), len(s_grid) - 2))
+        f -= i
+        out = []
+        for pts, dd in (rows_[i], rows_[i + 1]):
+            out.append(np.array([np.interp(d, dd, pts[:, c]) for c in range(3)]))
+        q = out[0] * (1 - f) + out[1] * f
+        return Vector((prof.warp_x(q[0]), q[1], q[2]))
+
+    def reach(s):
+        i = int(min(max(round((s - s_grid[0]) / 0.005), 0), len(s_grid) - 1))
+        return rows_[i][1][0], rows_[i][1][-1]
+
+    def angle_at(s, d):
+        """Degrees round from the mid-side line (+90 the back line) of a point d mm round from it."""
+        i = int(min(max(round((s - s_grid[0]) / 0.005), 0), len(s_grid) - 1))
+        return float(np.interp(d, rows_[i][1], np.degrees(angs)))
+
+    # Scales are not one size (refs/photos.tsv, close-ups of the head and tail of fresh wild fish): they shrink
+    # to about two thirds over the tail stalk, where the rows close up rather than stop, and are a little smaller
+    # on the nape. The body's own run from the nape back along the top of the head to just behind the eyes; the
+    # side of the head is bare skin except the gill cover, which carries a few plates half as big again as the
+    # body's. The strip between the gill opening and the pectoral fin's base (the shoulder girdle) is bare too.
+    def grade(s):
+        return float((1 - 0.33 * smoothstep((s - 0.70) / 0.30)) * (0.86 + 0.14 * smoothstep((s - 0.16) / 0.10)))
+
+    along = [0.10]
+    while along[-1] < 1.02:
+        along.append(along[-1] + SCALE_LEN * grade(along[-1]))
+    along = np.array(along)
+
+    def allowed(kind, s, d):
+        a = angle_at(s, d)
+        cover = 0.158 < s < S_GILL - 0.026 and -52 < a < 24     # clear of the rim, which lifts when the cover flares
+        if kind == "cover":
+            return cover
+        if s < S_GILL + 0.004:
+            # the top of the head and the nape only, starting further back toward the sides
+            return a > 28 and s > 0.150 + 0.035 * (1 - smoothstep((a - 28) / 50))
+        if s < 0.292 and a < 20:
+            return False                                    # shoulder girdle
+        return True
+
+    L_, P_ = SCALE_LEN * SL, SCALE_ROW * SL
+    GA, GB = SCALE_GRID
+    grid = [(-1 + 2 * a / (GA - 1), -1 + 2 * b / (GB - 1)) for b in range(GB) for a in range(GA)]
+    feet, rule, stands, floor, owner, quads, fronts, gaps, rule_alt = [], [], [], [], [], [], [], [], []
+    slope_all = 0.030 * p["scales"] * k_ / L_               # height gained for each mm along the body
+    n_scales = 0
+    count = {"L": 0, "R": 0, "cover": 0, "raised": 0, "missing": 0}
+    ph = np.random.default_rng(int(p["seed"]) + 100).uniform(0, 2 * math.pi, 6)   # the rows' slow drift, alike on both sides
+    for side, sign in (("L", 1), ("R", -1)):
+        rng = np.random.default_rng(int(p["seed"]) * 2 + (0 if sign > 0 else 1) + 101)
+        cells = [("body", i, j) for j in range(-40, 41) for i in range(len(along))]
+        cells += [("cover", i, j) for j in range(-8, 9) for i in range(int(0.14 / SCALE_LEN / COVER_SCALE), int(0.27 / SCALE_LEN / COVER_SCALE) + 1)]
+        for kind, i, j in cells:
+            if True:
+                jit = rng.uniform(-1, 1, 8)
+                gone, raised, odd = rng.random() < 0.012, rng.random() < 0.04, rng.random() < 0.07
+                # the rows drift and bunch along and across the body, and no scale sits quite on its place
+                fi_ = i + 0.5 * (j % 2) + 0.16 * math.sin(j / 3.1 + ph[0]) + 0.13 * math.sin(i / 4.3 + j / 6.7 + ph[1]) + 0.05 * jit[0]
+                fj_ = j + 0.24 * math.sin(i / 7.3 + ph[2]) + 0.17 * math.sin(i / 3.7 + j / 5.1 + ph[3]) + 0.06 * jit[1]
+                if kind == "body":
+                    s = float(np.interp(fi_, np.arange(len(along)), along))
+                    g = grade(s)
+                else:
+                    g = COVER_SCALE
+                    s = fi_ * SCALE_LEN * g
+                d = P_ * g * fj_
+                if not 0.11 < s < 1.0:
+                    continue
+                pitch = P_ * min(g, grade(s + SCALE_LEN * g) if kind == "body" else g)
+                lo, hi = reach(s)
+                lo, hi = max(lo, reach(min(s + SCALE_LEN * g, 1.0))[0]), min(hi, reach(min(s + SCALE_LEN * g, 1.0))[1])
+                # A scale overlaps the rows next to it, which sit half a scale further along, but must stop short
+                # of the next row but one, whose scales sit level with it. Along the back and belly lines one row
+                # sits astride the line, built once; the rows beside it stop short of the line and of that row.
+                room = [0.90 * pitch, 0.90 * pitch]                 # toward the belly, toward the back
+                astride = False
+                for e, (edge_d, toward) in enumerate(((lo, -1), (hi, 1))):
+                    away = (edge_d - d) * toward / pitch            # rows from the line
+                    if away < -0.5:
+                        room = None
+                        break
+                    if away < 0.5:
+                        astride, d = True, edge_d
+                    elif away < 1.5:
+                        room[e] = min(room[e], (away - 0.05) * pitch)
+                    elif away < 2.5:
+                        room[e] = min(room[e], (away - 0.95) * pitch)
+                if room is None or min(room) < 0.3 * pitch or (astride and sign < 0):
+                    continue
+                if not allowed(kind, s, d):
+                    continue
+                q = skin_at(s, d) * MM
+                q.y *= sign
+                hit = tree.find_nearest(q)
+                if hit[0] is None or hit[3] > 0.6 * MM * k_:
+                    continue
+                c0, n0, fi = hit[0], hit[1], hit[2]
+                vs_ = polys[fi]
+                if amp[list(vs_)].mean() < amp_on or fin[list(vs_)].max() > 0.01 or part[list(vs_)].max() > 0.01:
+                    continue
+                tu = Vector((-1, 0, 0))
+                tu = (tu - n0 * tu.dot(n0)).normalized()
+                tip = tree.find_nearest(c0 + tu * 0.5 * L_ * g * MM)
+                if tip[0] is None or fin[list(polys[tip[2]])].max() > 0.01 or part[list(polys[tip[2]])].max() > 0.01:
+                    continue                                 # would run onto a fin or into an opening
+                if gone:
+                    count["missing"] += 1
+                    continue
+                tu = Matrix.Rotation(math.radians(6.0 * jit[2]), 3, n0) @ tu
+                tv = n0.cross(tu)
+                # sizes wander in patches and scale by scale; a few (regrown ones) are plainly smaller or larger
+                size = g * (1.05 + 0.07 * math.sin(i / 2.9 + j / 2.3 + ph[4]) + 0.09 * jit[3])
+                if odd:
+                    size *= 0.80 if jit[5] < 0 else 1.18
+                # Height above the skin is one slope along the body for every scale, measured from each scale's own
+                # front edge. Where two overlap, the gap between them is then the same everywhere (the slope times
+                # how far apart their front edges are), so they cannot cut through each other, and the one further
+                # forward is on top. A scale may stand a little higher or lower as a whole without changing that.
+                slope = slope_all
+                gap = slope * 0.5 * L_ * g
+                stand = gap * (0.18 if raised else 0.04 * (1 + jit[4]))
+                pts_, flat, domes = [], [], []
+                for a, b in grid:
+                    x, y = a * math.sqrt(1 - b * b / 2), b * math.sqrt(1 - a * a / 2)        # square to disc
+                    # the hump: over the part no other scale lies on, nothing at the free edge and the sides
+                    # (the scales of the rows either side reach in over the front of this one as far as its middle
+                    # line, so what shows is a diamond pointing forward: the hump starts further back toward the sides)
+                    x0 = -0.10 + 0.60 * min(1.0, abs(y) / 0.45)
+                    along_ = min(1.0, max(0.0, (x - x0) / (1 - x0)))
+                    domes.append(math.sin(math.pi * along_) ** 2 * max(0.0, 1 - (y / 0.80) ** 2) ** 2)
+                    u = (0.75 * x - 0.25) * L_ * size
+                    v = y * (1.06 + 0.06 * jit[6]) * P_ * size * (1 - 0.25 * max(0.0, x) ** 2 + 0.10 * jit[7] * x * y)   # narrowing to the rear, a little lopsided
+                    flat.append((u, v))
+                up, down = (room[1], room[0]) if sign > 0 else (room[0], room[1])           # +v is toward the back on the left side
+                fit_up = min(1.0, up / max(v for _, v in flat))
+                fit_dn = min(1.0, down / -min(v for _, v in flat))
+                for u, v in flat:
+                    v *= fit_up if v > 0 else fit_dn
+                    near = tree.find_nearest(c0 + (tu * u + tv * v) * MM)
+                    fv = list(polys[near[2]])
+                    if fin[fv].max() > 0.01 or part[fv].max() > 0.01 or amp[fv].max() <= 0 or near[1].dot(n0) < 0.2:
+                        pts_ = None                          # it would lie across a fin base, an opening or a fold
+                        break
+                    # the same point of a scale four fifths as long and one a third longer again: where this
+                    # point comes to lie when the skin under the scale has stretched or shortened
+                    spare = []
+                    for f_ in SCALE_SLIDE:
+                        alt = tree.find_nearest(c0 + (tu * (-L_ * size + (u + L_ * size) * f_) + tv * v) * MM)
+                        spare.append((alt[0], list(polys[alt[2]])))
+                    pts_.append((near[0], near[1], fv, spare))
+                if pts_ is None:
+                    continue
+                if raised:
+                    count["raised"] += 1
+                front = max(q_[0].x for q_ in pts_)
+                first = len(feet)
+                hump = SCALE_HUMP * size * (1 + 0.06 * jit[6]) * k_ * MM    # very nearly alike, scale to scale
+                for (q_, n_, fv, spare), dome in zip(pts_, domes):
+                    held = []
+                    for at_, fv_ in [(q_, fv)] + spare:
+                        wq = poly_3d_calc([Vector(co[v_]) for v_ in fv_], at_)
+                        held.append(((fv_ + fv_[-1:])[:4], (list(wq) + [0.0])[:4]))
+                    feet.append((q_, n_, held))
+                    rule_alt.append([slope * (front - at_.x) for at_, _ in spare])
+                    rule.append(slope * (front - q_.x) / MM * MM)
+                    stands.append(stand * MM)
+                    floor.append((0.008 + (0.003 if kind == "cover" else 0)) * k_ * MM + hump * dome)
+                    owner.append(n_scales)
+                fronts.append(front)
+                gaps.append(gap * MM)
+                n_scales += 1
+                for b in range(GB - 1):
+                    for a in range(GA - 1):
+                        quad = (first + b * GA + a, first + b * GA + a + 1, first + (b + 1) * GA + a + 1, first + (b + 1) * GA + a)
+                        quads.append(quad)            # along, then across: faces outward on either side
+                count[side] += 1
+                count["cover"] += kind == "cover"
+    ev.to_mesh_clear()
+    # Two scales that overlap need their front edges apart along the body, or there is no room between them.
+    # Where the scatter has left two almost level, the later one is taken out.
+    under = BVHTree.FromPolygons([f_[0] for f_ in feet], quads)
+    level = set()
+    for vi, (q_, _, _) in enumerate(feet):
+        me_ = owner[vi]
+        if me_ in level:
+            continue
+        for hit_ in under.find_nearest_range(q_, 0.01 * MM):
+            o_ = owner[quads[hit_[2]][0]]
+            if o_ > me_ and o_ not in level and abs(fronts[o_] - fronts[me_]) < 0.4 * min(gaps[o_], gaps[me_]) / slope_all:
+                level.add(o_)
+    mesh = bpy.data.meshes.new(prefix + "_scales")
+    mesh.from_pydata([q_ + n_ * (floor[vi] + rule[vi] + stands[vi]) for vi, (q_, n_, _) in enumerate(feet)], [], quads)
+    ob = bpy.data.objects.new(prefix + "_scales", mesh)
+    coll.objects.link(ob)
+
+    def store(name, kind_, values):
+        mesh.attributes.new(name, kind_, "POINT").data.foreach_set("value", values)
+
+    store("scale_id", "INT", owner)
+    store("h_rule_short", "FLOAT", [r_[0] for r_ in rule_alt])
+    store("h_rule_long", "FLOAT", [r_[1] for r_ in rule_alt])
+    for k_i, tag in enumerate(("", "short_", "long_")):
+        for c_ in range(4):
+            store(f"skin_{tag}{c_}", "INT", [f_[2][k_i][0][c_] for f_ in feet])      # the skin under each point: four of its
+            store(f"skin_{tag}w{c_}", "FLOAT", [f_[2][k_i][1][c_] for f_ in feet])   # points (after subdivision) and their shares
+    store("h_rule", "FLOAT", rule)
+    store("h_stand", "FLOAT", stands)
+    store("h_floor", "FLOAT", floor)
+    scale_ends(mesh, [f_[0] for f_ in feet])
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    mesh.materials.append(flat_material("medaka_scales", (0.80, 0.80, 0.76, 1), Roughness=0.3))
+    ob.parent = rig
+    fit = ob.modifiers.new("Scale fit", "NODES")
+    fit.node_group = scale_fit_nodes(body, prefix + "_scale_fit")
+    # the relief that stood in for scales is no longer wanted
+    flat = body.data.attributes["scale_amp"]
+    flat.data.foreach_set("value", [0.0] * len(flat.data))
+    body.data.update()
+    if detail:
+        detail.show_viewport = True
+    fish["scales"] = ob
+    fish["scale_grid"] = SCALE_GRID
+    # whatever still cuts through a neighbour or the skin at rest is taken out
+    count["removed"] = 0
+    for _ in range(4):
+        refresh(coll)
+        pairs, through, _ = scale_faults(fish)
+        hits = {}
+        for a_, b_ in pairs:
+            hits[a_] = hits.get(a_, 0) + 1
+            hits[b_] = hits.get(b_, 0) + 1
+        drop = set(through) | level
+        level = set()
+        for a_, b_ in sorted(pairs, key=lambda ab: -max(hits[ab[0]], hits[ab[1]])):
+            if a_ not in drop and b_ not in drop:
+                drop.add(a_ if hits[a_] >= hits[b_] else b_)
+        if not drop:
+            break
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        lay = bm.verts.layers.int["scale_id"]
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if v[lay] in drop], context="VERTS")
+        rest = [v.co.copy() for v in bm.verts]
+        bm.to_mesh(mesh)
+        bm.free()
+        scale_ends(mesh, None)
+        mesh.update()
+        count["removed"] += len(drop)
+    fish["report"]["scales"] = count
+    return ob
+
+
+def scale_report(fish):
+    """How many scales cut through another scale, and how many through the skin, as posed now."""
+    pairs, through, fins = scale_faults(fish)
+    ids = {d.value for d in fish["scales"].data.attributes["scale_id"].data}
+    return {"scales": len(ids), "scale_pairs_crossing": len(pairs), "scales_through_skin": len(through), "scales_touched_by_a_fin": len(fins)}
+
+
+def scale_faults(fish):
+    from mathutils.bvhtree import BVHTree
+    dg = bpy.context.evaluated_depsgraph_get()
+
+    def tree_of(ob):
+        ev = ob.evaluated_get(dg)
+        me = ev.to_mesh()
+        vs = [v.co.copy() for v in me.vertices]
+        ps = [tuple(pl.vertices) for pl in me.polygons]
+        ids = None
+        if "scale_id" in me.attributes:
+            raw = [d.value for d in me.attributes["scale_id"].data]
+            ids = [raw[pl[0]] for pl in ps]
+        elif "fin" in me.attributes:                        # the body: is each face skin, or part of a fin?
+            raw = [d.value for d in me.attributes["fin"].data]
+            ids = [max(raw[v] for v in pl) > 0.01 for pl in ps]
+        ev.to_mesh_clear()
+        return BVHTree.FromPolygons(vs, ps, epsilon=0.0), ids
+
+    scales, ids = tree_of(fish["scales"])
+    skin, is_fin = tree_of(fish["body"])
+    pairs = {(min(ids[a], ids[b]), max(ids[a], ids[b])) for a, b in scales.overlap(scales) if ids[a] != ids[b]}
+    hits = scales.overlap(skin)
+    through = {ids[a] for a, b in hits if not is_fin[b]}
+    fins = {ids[a] for a, b in hits if is_fin[b]}          # a fin folded flat lies against the scales under it
+    return pairs, through, fins
 
 
 # --------------------------------------------------------------- animation

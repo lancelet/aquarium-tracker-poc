@@ -2,7 +2,7 @@
 # Run a command in the project's GPU container, building the image if needed.
 #
 # Usage:  scripts/in-docker.sh <command> [args...]
-#   e.g.  scripts/in-docker.sh python -m aqt.render --help
+#   e.g.  scripts/in-docker.sh python --version
 #
 # Inside the container:
 #   /work      this checkout, read-only
@@ -10,7 +10,7 @@
 #   /cache/hf  model downloads, kept in $AQUARIUM_DATA_DIR/cache/hf
 #
 # Set AQT_PUBLISH_PORT to make a port of the container reachable on this
-# machine's loopback address only (for aqt.worker; use an SSH tunnel to it).
+# machine's loopback address only (use an SSH tunnel to it).
 #
 # Must be run from a clean git checkout (see require_known_commit); the commit
 # is passed in as $GIT_COMMIT so outputs can record it.

@@ -1,0 +1,68 @@
+{
+ "parts_from": "/Users/jsm/work/aquarium-tracker-poc/data/synth/study/background_2160.png",
+ "parts_shift_px": [
+  -8.197432518005371,
+  -3.673676013946533
+ ],
+ "plate": "/Users/jsm/work/aquarium-tracker-poc/data/synth/study/background_2160_calm.png",
+ "size": [
+  3840,
+  2160
+ ],
+ "camera": {
+  "height": 0.125,
+  "hfov_deg": 60.0
+ },
+ "f_px": 3325.5375505322454,
+ "depth": {
+  "tub_floor": 0.34,
+  "rim": 0.245,
+  "soil": 0.273,
+  "pad": 0.215,
+  "stem_deep": 0.262,
+  "stem_shallow": 0.035,
+  "edge_above": 0.055,
+  "rock_height_per_width": 0.36,
+  "relief_mm": 1.3
+ },
+ "rim_inner": [
+  [
+   2207.1865234375,
+   887.1767578125
+  ],
+  [
+   2152.916015625,
+   2427.7236328125
+  ],
+  100.93838500976562
+ ],
+ "rim_outer": [
+  [
+   2224.58740234375,
+   791.1275024414062
+  ],
+  [
+   2645.25634765625,
+   2899.08642578125
+  ],
+  89.28154754638672
+ ],
+ "rocks": 21,
+ "cutouts": {
+  "stem": 9,
+  "pad": 2,
+  "edge": 1
+ },
+ "stem_mm": 2.0861245239479476,
+ "mm_per_px_at_soil": 0.0991722977980781,
+ "veil_linear_mean_bgr": [
+  0.01737959124147892,
+  0.01654837094247341,
+  0.015805495902895927
+ ],
+ "veil_linear_p5_p95": [
+  0.0,
+  0.042645301669836044
+ ],
+ "assumed": "camera height and field of view; all depths (see DEPTH): rim and soil from the earlier bowl fit, stems from apparent width, pads, tub floor and rock heights chosen as plausible"
+}

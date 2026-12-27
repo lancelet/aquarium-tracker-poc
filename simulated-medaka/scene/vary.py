@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Print randomised overrides of scene.PARAMS for the fully built ("scene") tub, as JSON, for one seed.
+
+    python scene/vary.py SEED          # -> {"soil_colour": [...], "rock_count": ..., ...}
+
+For training variety: each seed gives a different floor material, rocks, bowl, lily, feathery plants, water,
+light and a slightly different camera. Ranges are deliberately wider than the one tub in the sample footage.
+Standard library only, so it runs with any python.
+"""
+import colorsys
+import json
+import random
+import sys
+
+
+def tint(rng, base, hue=0.04, sat=0.25, val=0.30):
+    h, s, v = colorsys.rgb_to_hsv(*base)
+    h = (h + rng.uniform(-hue, hue)) % 1.0
+    s = min(1.0, max(0.0, s * (1 + rng.uniform(-sat, sat))))
+    v = min(1.0, max(0.0, v * (1 + rng.uniform(-val, val))))
+    return [round(c, 4) for c in colorsys.hsv_to_rgb(h, s, v)]
+
+
+def vary(seed):
+    rng = random.Random(seed * 7919 + 13)
+    u = rng.uniform
+    P = {"backdrop": "scene", "fps": 29.97}
+    # floor material: dark soil, pale sand, grey or red-brown gravel; fine to coarse
+    soil = rng.choice([(0.075, 0.055, 0.038), (0.075, 0.055, 0.038), (0.30, 0.25, 0.17), (0.16, 0.15, 0.14), (0.20, 0.09, 0.05),
+                       (0.035, 0.032, 0.030)])
+    P["soil_colour"] = tint(rng, soil, 0.02, 0.3, 0.3)
+    lo = u(1.8, 5.0)
+    P["soil_size_mm"] = [round(lo, 2), round(lo * u(1.5, 2.4), 2)]
+    P["soil_count"] = int(4200 * (3.0 / lo) ** 1.3 * u(0.8, 1.1))
+    P["soil_count"] = max(1500, min(9000, P["soil_count"]))
+    # rocks: none to many, small to large, several stones' colours
+    P["rock_count"] = rng.choice([0, 6, 12, 20, 26, 34, 44])
+    r0 = u(10, 24)
+    P["rock_size_mm"] = [round(r0, 1), round(r0 * u(1.5, 2.3), 1)]
+    P["rock_colour"] = tint(rng, rng.choice([(0.46, 0.36, 0.085), (0.30, 0.29, 0.27), (0.50, 0.44, 0.33), (0.20, 0.13, 0.09)]), 0.03, 0.3, 0.3)
+    P["shard_colour"] = tint(rng, (0.70, 0.30, 0.12), 0.03, 0.3, 0.3)
+    # bowl: place, size, colour (terracotta, glazed dark, pale), algae
+    P["pot_centre"] = [round(0.034 + u(-0.03, 0.03), 4), round(0.011 + u(-0.02, 0.02), 4)]
+    P["pot_radius"] = round(u(0.110, 0.140), 4)
+    P["pot_colour"] = tint(rng, rng.choice([(0.60, 0.17, 0.04), (0.60, 0.17, 0.04), (0.10, 0.10, 0.11), (0.45, 0.40, 0.33), (0.08, 0.16, 0.22)]),
+                           0.02, 0.25, 0.25)
+    P["pot_algae"] = round(u(0.0, 0.6), 3)
+    P["tub_colour"] = tint(rng, rng.choice([(0.30, 0.31, 0.31), (0.06, 0.06, 0.07), (0.55, 0.55, 0.52), (0.10, 0.16, 0.30)]), 0.02, 0.2, 0.25)
+    # lily: where its crown is, how many stems, pad size and colour
+    P["lily_xy"] = [round(u(-0.06, 0.06), 4), round(u(-0.05, 0.05), 4)]
+    pr = u(11, 24)
+    P["pad_radius_mm"] = [round(pr, 1), round(pr + u(1, 6), 1)]
+    P["pad_colour"] = tint(rng, rng.choice([(0.10, 0.19, 0.03), (0.16, 0.20, 0.03), (0.07, 0.13, 0.04), (0.20, 0.10, 0.05)]), 0.03, 0.3, 0.3)
+    P["stem_count_up"] = rng.choice([0, 2, 4, 6, 6, 9, 12])
+    P["stem_count_down"] = rng.choice([0, 1, 3, 3, 5])
+    P["stem_colour"] = tint(rng, (0.45, 0.38, 0.03), 0.05, 0.3, 0.35)
+    P["stem_radius_mm"] = round(u(0.8, 1.5), 2)
+    # feathery plants: none to five patches along the tub walls and in corners, sparse to dense, shallow to deep tops
+    patches = []
+    for _ in range(rng.choice([0, 1, 2, 3, 3, 4, 5])):
+        side = rng.choice("LRTB")
+        if side in "LR":
+            hx, hy = u(0.02, 0.07), u(0.04, 0.17)
+            cx = (-1 if side == "L" else 1) * (0.20 - hx - u(0.0, 0.03))
+            cy = u(-0.18 + hy, 0.18 - hy)
+        else:
+            hx, hy = u(0.04, 0.16), u(0.02, 0.05)
+            cy = (-1 if side == "B" else 1) * (0.18 - hy - u(0.0, 0.02))
+            cx = u(-0.20 + hx, 0.20 - hx)
+        area = hx * hy
+        strands = int(max(120, min(2600, area / (0.05 * 0.17) * 1800 * u(0.35, 1.3))))
+        patches.append([round(cx, 4), round(cy, 4), round(hx, 4), round(hy, 4), round(u(-0.20, -0.03), 3), -0.33, strands])
+    P["moss_patches"] = patches
+    P["moss_colour"] = tint(rng, rng.choice([(0.055, 0.15, 0.012), (0.04, 0.10, 0.02), (0.10, 0.16, 0.02), (0.10, 0.09, 0.03)]), 0.03, 0.3, 0.35)
+    # water: clear to green, a few to many floating specks
+    P["water_tint"] = [round(u(0.72, 0.92), 3), round(u(0.88, 0.97), 3), round(u(0.68, 0.92), 3)]
+    P["water_density"] = round(u(0.6, 2.6), 2)
+    P["specks"] = dict(count=rng.choice([500, 2000, 4000, 8000]), size_mm=(0.06, 0.24), colour=(1.0, 1.0, 0.95))
+    # light: sun height, bearing and strength; sky; the mirrored bright band
+    P["sun_elev_deg"] = round(u(35, 80), 1)
+    P["sun_azim_deg"] = round(u(0, 360), 1)
+    P["sun_strength"] = round(u(1.5, 4.5), 2)
+    P["sun_angle_deg"] = round(rng.choice([2.0, 4.0, 10.0, 25.0]), 1)       # hard sun to hazy
+    P["sky_strength"] = round(u(1.0, 2.4), 2)
+    P["sky_left_gain"] = round(u(0.9, 1.3), 2)
+    P["band"] = dict(strength=round(u(0.0, 3.6), 2), elev_deg=(-3.0, 2.6), colour=(1.0, 1.0, 0.97))
+    # camera: a little off-centre, turned, tilted, nearer or further
+    P["cam_xy"] = [round(u(-0.02, 0.02), 4), round(u(-0.015, 0.015), 4)]
+    P["cam_roll_deg"] = round(u(-8, 8), 2)
+    P["cam_tilt_deg"] = [round(u(-1.5, 1.5), 2), round(u(-1.5, 1.5), 2)]
+    P["cam_height"] = round(u(0.10, 0.16), 4)
+    # the blurred blue edge near the lens: from a thin strip along the bottom of the picture to out of sight
+    # (the picture's bottom edge is 0.325 x the distance below the lens; the edge is wavy, about 0.07 deep)
+    P["foreground"] = dict(colour=tint(rng, (0.12, 0.17, 0.50), 0.08, 0.5, 0.4), z=0.055,
+                           y_edge=round(P["cam_xy"][1] - (P["cam_height"] - 0.055) * u(0.37, 0.56), 4))
+    return P
+
+
+if __name__ == "__main__":
+    print(json.dumps(vary(int(sys.argv[1]))))

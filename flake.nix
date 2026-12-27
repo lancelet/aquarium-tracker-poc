@@ -30,13 +30,6 @@
             jq
             yt-dlp
 
-            # For the marking app in mark/.
-            cargo
-            rustc
-            rustfmt
-            clippy
-            libiconv
-
             # Development aids, not needed by the scripts themselves.
             nixfmt
             shellcheck
