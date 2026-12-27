@@ -8,7 +8,7 @@
 SEQ is a folder made by generate.py and rendered by render.py. Needs numpy and
 opencv; no pycocotools (the RLE coder here writes the same strings; `check` round-trips them).
 
-labels.json (the project's label file: one COCO-style JSON per clip; see also docs/labelling-rules.md):
+labels.json (the project's label file: one COCO-style JSON per clip):
   info, categories [{id 1, name "medaka", keypoints [...]}], images [{id, file_name, frame_index, time_s, width, height}],
   annotations [{id, image_id, category_id 1, track_id, bbox [x, y, w, h], segmentation (RLE of the VISIBLE part),
                 area, centroid [x, y], score 1.0, source "synthetic", ...}]

@@ -1,7 +1,7 @@
 """Render frames of one shot of the film file, without a window.
 
-    /Applications/Blender.app/Contents/MacOS/Blender -b -y data/film/fingerprint/fingerprint.blend -P blender/film_render.py -- \\
-        --scene s2_light --frames 1,180,360 --out data/film/fingerprint/preview [--samples 48 --percent 100 --device gpu]
+    /Applications/Blender.app/Contents/MacOS/Blender -b -y reflectance-field-film/data/fingerprint.blend -P reflectance-field-film/render.py -- \\
+        --scene s2_light --frames 1,180,360 --out reflectance-field-film/data/preview [--samples 48 --percent 100 --device gpu]
 
 --frames takes single frames and ranges with a step ("1,90,180" or "1-360:4"). Existing files are skipped.
 Files are written as <out>/<scene>_<frame>.png. One of these at a time on the Mac: the fish is heavy.

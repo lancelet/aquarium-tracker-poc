@@ -1,7 +1,7 @@
 """Build the file for the film on the fish's "optical fingerprint": a show medaka and the first shots.
 
-    /Applications/Blender.app/Contents/MacOS/Blender -b -y --factory-startup -P blender/film_fingerprint.py -- \\
-        [--assets data/assets/looks_gummy_v7/tub.blend] [--out data/film/fingerprint/fingerprint.blend]
+    /Applications/Blender.app/Contents/MacOS/Blender -b -y --factory-startup -P reflectance-field-film/build.py -- \\
+        [--assets simulated-medaka/assets/medaka.blend] [--out reflectance-field-film/data/fingerprint.blend]
 
 The fish is the male of the assets file, appended and shaded again with the look SHOW below (shade_gummy.py with
 the crystal optics of iridophore.py). It is held still at the world's origin in a display pose: in every shot it
@@ -22,7 +22,7 @@ One Blender scene per shot, 24 frames a second, all sharing the collection "show
                 (a glowing spot placed at the mirror direction), not the shader's own lobe
 
 Graphics glow by emission and are hidden from every ray but the camera's, so they light nothing and do not show in
-the fish's mirrors. Render with blender/film_render.py.
+the fish's mirrors. Render with render.py.
 """
 
 import argparse
@@ -42,7 +42,7 @@ FPS = 24
 # Which show fish is built (also --look):
 #   "kohaku"    amber medaka (琥珀): a golden-amber fish with a net of black cells along the scales' edges, silver
 #               gill cover and belly, orange-edged tail. Fitted by eye to the photographs listed in
-#               data/film/fingerprint/refs/urls.txt. Nothing is added to the shading but KOHAKU below.
+#               data/refs/urls.txt. Nothing is added to the shading but KOHAKU below.
 #   "sapphire"  the first try: dark-bodied with blue lame and a band of silver along the back. Rejected as not
 #               looking like a medaka; kept so the file can be rebuilt (sharpen() and show_look() belong to it).
 LOOK = "kohaku"
@@ -771,8 +771,8 @@ def build(assets, out, look=LOOK):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--assets", default=os.path.join(ROOT, "data", "assets", "looks_gummy_v7", "tub.blend"))
+    ap.add_argument("--assets", default=os.path.join(ROOT, "simulated-medaka", "assets", "medaka.blend"))
     ap.add_argument("--look", default=LOOK, choices=sorted(SHOWS))
-    ap.add_argument("--out", default=os.path.join(ROOT, "data", "film", "fingerprint", "fingerprint.blend"))
+    ap.add_argument("--out", default=os.path.join(HERE, "data", "fingerprint.blend"))
     a = ap.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
     build(os.path.abspath(a.assets), os.path.abspath(a.out), a.look)

@@ -52,7 +52,7 @@ BAKED = os.path.join(ROOT, "assets", "iridophore")
 _cache = {}
 
 # Settings of the inputs for the reflectors a medaka has. Nobody has measured a medaka's crystals well (see
-# docs/references.bib: shiode2016 gives only "10 or more" crystals on the back of miyuki); these are set by eye
+# the references: shiode2016 gives only "10 or more" crystals on the back of miyuki); these are set by eye
 # within the ranges measured in zebrafish and koi, and are to be judged against photographs.
 PRESETS = {
     "belly silver": dict(crystal=25, spacing=190, layers=48, disorder=0.45, tilt=6.0),
