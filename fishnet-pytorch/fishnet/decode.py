@@ -45,10 +45,10 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
             to = torch.cdist(own, peak)                      # from where each peak's own vote lands to every peak
             kept = []
             for i in range(len(peak)):                       # strongest first
-                same = [j for j in kept if d[i, j] <= apart * max(float(length[j]), float(length[i]))]
+                close = [j for j in kept if d[i, j] <= apart * max(float(length[j]), float(length[i]))]
                 if merge == "vote":
-                    same = [j for j in same if to[i, j] < to[i, i]]
-                if not same:
+                    close = [j for j in close if to[i, j] < to[i, i]]
+                if not close:
                     kept.append(i)
             kept = torch.tensor(kept[:most], device=dev)
             peak, score, length = peak[kept], score[kept], length[kept]

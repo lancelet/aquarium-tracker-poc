@@ -95,3 +95,12 @@ class UnjoinedPixels(unittest.TestCase):
         fish, label = decode(out)
         self.assertEqual(len(fish["xy"]), 3)
         self.assertEqual(int(label[5:12, 5:12].max()), 0)
+
+    def test_two_bumps_on_one_fish_are_one_fish(self):
+        out = {k: v.clone() for k, v in self.out.items()}
+        x, y = np.rint(self.seq.tab["com"][0, 2]).astype(int)
+        out["centre"][..., y + 10, x + 14] = 3.0
+        for merge in ("near", "vote"):
+            fish, label = decode(out, merge=merge)
+            self.assertEqual(len(fish["xy"]), 3)
+            self.assertGreater(self.overlap(label, 2), 0.98)
