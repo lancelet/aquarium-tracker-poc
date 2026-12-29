@@ -106,7 +106,7 @@ class Frames:
         self.n["pq_fn"] += len([j for j in wanted_cols if j not in used])
 
         if flow is not None:
-            pred = out["flow"][0].float().permute(1, 2, 0) * C.FLOW_SCALE
+            pred = out["flow"][0].float().repeat_interleave(2, 1).repeat_interleave(2, 2).permute(1, 2, 0)[:flow.shape[0], :flow.shape[1]] * C.FLOW_SCALE
             for name, bit, sl in (("fwd", C.FWD, slice(0, 2)), ("bwd", C.BWD, slice(2, 4))):
                 m = (flags & bit) != 0
                 if m.any():

@@ -7,7 +7,8 @@ convolutional GRU, so that it can be written again in TorchLean, which has no bi
     memory       a GRU on the 1/32 features
     decoder      four steps back up to 1/2, each joined with the encoder's features of that size; the steps at
                  1/16, 1/8 and 1/4 pass half their channels through a GRU
-    heads        every output at full size, by pixel shuffle from the 1/2 features (fishnet.config.HEADS)
+    heads        from the 1/2 features: the mask-like outputs at full size by pixel shuffle, the rest at half size
+                 (fishnet.config.FULL and HALF)
     picture      three more channels used only for the fill-in-the-hidden-cells task on unlabelled frames
 """
 import torch
@@ -106,16 +107,14 @@ class FishNet(nn.Module):
         self.up3 = Up(w[3], w[2], w[2], True)
         self.up2 = Up(w[2], w[1], w[1], True)
         self.up1 = Up(w[1], w[0], top, False)
-        n = sum(C.HEADS.values())
-        self.heads = nn.Sequential(Conv(top, 2 * top), nn.Conv2d(2 * top, 4 * n, 1), nn.PixelShuffle(2))
+        self.n_full = sum(C.FULL.values())
+        self.heads = nn.Sequential(Conv(top, 2 * top), nn.Conv2d(2 * top, 4 * self.n_full + sum(C.HALF.values()), 1))
         self.picture = nn.Sequential(Conv(top, top), nn.Conv2d(top, 12, 1), nn.PixelShuffle(2))
-        bias = self.heads[1].bias.data.view(n, 4)
+        bias = self.heads[1].bias.data
         bias.zero_()
-        i = 0
-        for name, c in C.HEADS.items():
+        for i, name in enumerate(C.FULL):
             if name in ("fish", "centre", "amodal"):
-                bias[i:i + c] = -2.0 if name != "centre" else -4.0          # rare classes start rare
-            i += c
+                bias[4 * i:4 * i + 4] = -4.0 if name == "centre" else -2.0   # rare classes start rare
 
     def features(self, x, state, frames):
         state = state or [None] * 4
@@ -129,14 +128,20 @@ class FishNet(nn.Module):
 
     def forward(self, x, state=None, frames=1, picture=False):
         """x: (clips * frames, 3, H, W), normalised, H and W multiples of 32, the frames of each clip in order.
-        Returns ({head: (clips * frames, channels, H, W)}, state); with picture=True the filled-in picture instead."""
+        Returns ({head: (clips * frames, channels, H, W) or (..., H / 2, W / 2)}, state); with picture=True the
+        filled-in picture instead of the heads."""
         x, state = self.features(x, state, frames)
         if picture:
             return self.picture(x), state
         y = self.heads(x)
+        full, half = F.pixel_shuffle(y[:, :4 * self.n_full], 2), y[:, 4 * self.n_full:]
         out, i = {}, 0
-        for name, c in C.HEADS.items():
-            out[name] = y[:, i:i + c]
+        for name, c in C.FULL.items():
+            out[name] = full[:, i:i + c]
+            i += c
+        i = 0
+        for name, c in C.HALF.items():
+            out[name] = half[:, i:i + c]
             i += c
         return out, state
 

@@ -3,6 +3,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from . import config as C
 from .decode import body_length, decode
 from .model import FishNet, load_weights, normalise
 from .tracker import Tracker, stitch
@@ -17,7 +18,8 @@ class Runner:
 
     @torch.no_grad()
     def outputs(self, frames):
-        """Yields (t, {head: (1, channels, H, W) float32}) for each frame of `frames` ((T, H, W, 3) uint8, RGB)."""
+        """Yields (t, the network's heads as float32, cut back to the frame's size) for each frame of `frames`
+        ((T, H, W, 3) uint8, RGB)."""
         state = None
         for t in range(len(frames)):
             x = torch.from_numpy(np.ascontiguousarray(frames[t])).to(self.dev).permute(2, 0, 1)[None]
@@ -25,7 +27,7 @@ class Runner:
             x = F.pad(normalise(x), (0, -W % 32, 0, -H % 32), mode="replicate").contiguous(memory_format=torch.channels_last)
             with torch.autocast(self.dev.type, dtype=torch.bfloat16, enabled=self.dev.type == "cuda"):
                 out, state = self.model(x, state)
-            yield t, {k: v[..., :H, :W].float() for k, v in out.items()}
+            yield t, {k: (v[..., :H, :W] if k in C.FULL else v[..., :(H + 1) // 2, :(W + 1) // 2]).float() for k, v in out.items()}
 
 
 def follow(per_frame, tracker=None, join=True):

@@ -90,7 +90,7 @@ def run_clip(runner, frames, meta, plate, film_path=None, edge=60):
             a = torch.from_numpy(np.ascontiguousarray(frames[t])).to(dev).permute(2, 0, 1)[None].float()
             b = torch.from_numpy(np.ascontiguousarray(frames[t + 1])).to(dev).permute(2, 0, 1)[None].float()
             m = label > 0
-            pred = out["flow"][0, :2].permute(1, 2, 0) * C.FLOW_SCALE
+            pred = out["flow"][0, :2].repeat_interleave(2, 1).repeat_interleave(2, 2).permute(1, 2, 0)[:H, :W] * C.FLOW_SCALE
             g0, g1 = (cv2.cvtColor(np.ascontiguousarray(frames[i]), cv2.COLOR_RGB2GRAY) for i in (t, t + 1))
             classical = torch.from_numpy(dis.calc(g0, g1, None)).to(dev)
             err = lambda f: float((pulled_back(b, f) - a).abs().mean(1)[0][m].sum())

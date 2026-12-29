@@ -35,8 +35,8 @@ def oracle_outputs(seq, t, dev):
     out = {"fish": sign(tg["fish"]), "body": sign(tg["body"]), "amodal": sign(tg["amodal"]), "centre": torch.logit(tg["heat"].clamp(1e-4, 1 - 1e-4)),
            "offset": tg["offset"], "flow": tg["flow"], "kpt": tg["kpt"], "uv": torch.logit(tg["uv"].clamp(1e-4, 1 - 1e-4)),
            "attr": torch.cat([tg["attr"][:, :1], sign(tg["attr"][:, 1:2] > 0.5), tg["attr"][:, 2:]], 1),
-           "emb": torch.nn.functional.one_hot(tg["ids"] % 16, 16).permute(0, 3, 1, 2).float()}
-    return {k: v[..., :H, :W] for k, v in out.items()}
+           "emb": torch.nn.functional.one_hot(tg["ids_h"] % 16, 16).permute(0, 3, 1, 2).float()}
+    return {k: v[..., :H, :W] if k in C.FULL else v[..., :(H + 1) // 2, :(W + 1) // 2] for k, v in out.items()}
 
 
 def score_sequence(seq, outputs, dev, min_frames=5):

@@ -1,7 +1,8 @@
 """From the network's per-pixel outputs for one frame to a list of fish.
 
-A fish is a peak of the centre map. Every fish pixel votes for a centre (its position plus its offset output) and
-joins the nearest peak within `radius` pixels of its vote; a fish's other numbers are means over its pixels.
+A fish is a peak of the centre map. Every fish pixel votes for a centre (its offset output added to the position the
+output is for) and joins the nearest peak within `radius` pixels of its vote; a fish's other numbers are means over
+its pixels. The half-size outputs are read at each pixel's 2x2 cell.
 """
 import torch
 import torch.nn.functional as F
@@ -11,7 +12,7 @@ from . import config as C
 
 @torch.no_grad()
 def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30):
-    """out: {head: (1, channels, H, W)}. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
+    """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
     (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
     H, W = heat.shape
@@ -26,11 +27,13 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
     py, px = (out["fish"][0, 0] > torch.logit(torch.tensor(fish_at)).item()).nonzero(as_tuple=True)
     empty = {"xy": torch.zeros(0, 2), "score": torch.zeros(0), "area": torch.zeros(0), "box": torch.zeros(0, 4), "fwd": torch.zeros(0, 2),
              "bwd": torch.zeros(0, 2), "kpt": torch.zeros(0, len(C.KEYPOINTS), 2), "attr": torch.zeros(0, len(C.ATTRS)),
-             "emb": torch.zeros(0, C.HEADS["emb"]), "peak": torch.zeros(0, 2)}
+             "emb": torch.zeros(0, C.HALF["emb"]), "peak": torch.zeros(0, 2)}
     if n == 0 or len(px) == 0:
         return empty, label
     pos = torch.stack([px, py], 1).float()
-    vote = pos + out["offset"][0][:, py, px].float().t() * C.OFFSET_SCALE
+    hy, hx = py // 2, px // 2
+    cell = torch.stack([hx * 2, hy * 2], 1).float()            # the pixel each half-size value is for
+    vote = cell + out["offset"][0][:, hy, hx].float().t() * C.OFFSET_SCALE
     dist, near = torch.cdist(vote, peak).min(1)
     joined = dist <= radius
     idx = near[joined]
@@ -41,13 +44,13 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
         total = torch.zeros(n, values.shape[1], device=dev).index_add_(0, idx, values * w[:, None])
         return total / torch.zeros(n, device=dev).index_add_(0, idx, w).clamp(min=1e-6)[:, None]
 
-    at = lambda name: out[name][0][:, py, px].float().t()[joined]
+    at = lambda name: out[name][0][:, hy, hx].float().t()[joined]
     body = (out["body"][0, 0][py, px][joined] > 0).float()
     enough_body = torch.zeros(n, device=dev).index_add_(0, idx, body) >= 20
     flow_all, flow_body = mean(at("flow")), mean(at("flow"), body + 1e-6)
     flow = torch.where(enough_body[:, None], flow_body, flow_all) * C.FLOW_SCALE
     xy = torch.where(count[:, None] > 0, mean(vote[joined]), peak)
-    kpt = mean(pos[joined].repeat(1, len(C.KEYPOINTS)) + at("kpt") * C.OFFSET_SCALE).view(n, -1, 2)
+    kpt = mean(cell[joined].repeat(1, len(C.KEYPOINTS)) + at("kpt") * C.OFFSET_SCALE).view(n, -1, 2)
     p = pos[joined]
     lo = torch.full((n, 2), float("inf"), device=dev).scatter_reduce_(0, idx[:, None].expand(-1, 2), p, "amin")
     hi = torch.full((n, 2), float("-inf"), device=dev).scatter_reduce_(0, idx[:, None].expand(-1, 2), p, "amax")

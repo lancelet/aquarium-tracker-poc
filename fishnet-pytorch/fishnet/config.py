@@ -18,8 +18,10 @@ NO_CENTRE = 64    # set by the loader: leave out of the centre loss (a fish too 
 # centres_of_mass visibility
 COM_OUT, COM_SCENE, COM_FISH, COM_SEEN = 0, 1, 2, 3
 
-# network output channels, in order
-HEADS = {"fish": 1, "body": 1, "amodal": 1, "centre": 1, "offset": 2, "flow": 4, "kpt": 12, "uv": 3, "attr": 5, "emb": 16}
+# network output channels, in order. FULL heads are per pixel; HALF heads, which vary smoothly over a fish, are one
+# value per 2x2 pixels: the value at half-size position (i, j) is for the pixel (2i, 2j).
+FULL = {"fish": 1, "body": 1, "amodal": 1, "centre": 1}
+HALF = {"offset": 2, "flow": 4, "kpt": 12, "uv": 3, "attr": 5, "emb": 16}
 OFFSET_SCALE = 32.0                  # pixels per unit of the offset and key-point outputs
 FLOW_SCALE = 4.0                     # pixels per frame per unit of the flow outputs
 ATTRS = ("log_length", "sex", "girth_w", "girth_d", "depth")

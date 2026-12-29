@@ -47,7 +47,7 @@ def main():
     ap.add_argument("--init-which", default="trunk", choices=["all", "trunk", "encoder"])
     ap.add_argument("--out", required=True)
     ap.add_argument("--steps", type=int, default=30000)
-    ap.add_argument("--pairs", type=int, default=3)
+    ap.add_argument("--pairs", type=int, default=2)
     ap.add_argument("--frames", type=int, default=8)
     ap.add_argument("--size", type=int, default=512)
     ap.add_argument("--lr", type=float, default=4e-4)
@@ -103,6 +103,9 @@ def main():
         with torch.autocast(**amp):
             out, _ = model(x, frames=a.frames)
         parts, total = losses(out, tgt)
+        optimiser.zero_grad(set_to_none=True)
+        total.backward()
+        del out, tgt
         if real is not None:
             crops = next(real).to(dev, non_blocking=True).permute(0, 3, 1, 2).float() / 255.0
             crops = (photometric(crops[:, None], 0.5)[:, 0] - C.MEAN) / C.STD
@@ -113,9 +116,7 @@ def main():
             with torch.autocast(**amp):
                 pred, _ = model(masked, picture=True)
             parts["picture"] = picture_loss(pred, both, hidden)
-            total = total + a.picture_weight * parts["picture"]
-        optimiser.zero_grad(set_to_none=True)
-        total.backward()
+            (a.picture_weight * parts["picture"]).backward()          # a second pass, so the two never share memory
         norm = torch.nn.utils.clip_grad_norm_(model.parameters(), 2.0)
         if torch.isfinite(norm):
             optimiser.step()
@@ -126,7 +127,8 @@ def main():
         count += 1
         if step % 100 == 0:
             log_line(a.out, {"step": step, **{k: v / count for k, v in sums.items()}, "lr": optimiser.param_groups[1]["lr"],
-                             "s_per_step": (time.time() - t_start) / count})
+                             "s_per_step": (time.time() - t_start) / count,
+                             "gpu_gb": torch.cuda.max_memory_allocated() / 2 ** 30 if dev.type == "cuda" else 0.0})
             sums, count, t_start = {}, 0, time.time()
         if step % a.every == 0 or step == a.steps:
             if val:
