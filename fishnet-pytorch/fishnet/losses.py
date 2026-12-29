@@ -1,0 +1,145 @@
+"""What the network is asked for, and how far off it is.
+
+`targets` turns a batch from fishnet.data (crops plus per-fish tables) into one target per output channel;
+`losses` compares the network's outputs with them. Windows come in pairs from one sequence (2i, 2i + 1), which the
+identity loss relies on.
+"""
+import torch
+import torch.nn.functional as F
+
+from . import config as C
+
+
+def targets(batch):
+    """batch: tensors (N, T, ...) on the training device. Returns tensors (N * T, channels, S, S) and masks."""
+    ids = batch["ids"].long()
+    flags = batch["flags"]
+    N, T, S, _ = ids.shape
+    dev = ids.device
+    flat = ids.view(N, T, S * S, 1)
+
+    def lookup(table):                                   # (N, T, K, D) per fish -> (N * T, D, S, S) per pixel
+        D = table.shape[-1]
+        padded = torch.cat([table.new_zeros(N, T, 1, D), table], 2)
+        return padded.gather(2, flat.expand(-1, -1, -1, D)).view(N * T, S, S, D).permute(0, 3, 1, 2)
+
+    ys, xs = torch.meshgrid(torch.arange(S, device=dev, dtype=torch.float32), torch.arange(S, device=dev, dtype=torch.float32), indexing="ij")
+    grid = torch.stack([xs, ys])[None]
+    kpt = batch["kpt"]
+    bit = lambda b: (flags & b).ne(0).view(N * T, 1, S, S)
+    fish = ids.gt(0).view(N * T, 1, S, S)
+    per_window = lambda name: batch[name].view(N, 1, 1, 1, 1).expand(N, T, 1, 1, 1).reshape(N * T, 1, 1, 1)
+    return {
+        "fish": fish, "ignore": bit(C.IGNORE), "body": bit(C.BODY), "amodal": bit(C.AMODAL) | fish,
+        "heat": batch["heat"].view(N * T, 1, S, S).float() / 255.0, "no_centre": bit(C.NO_CENTRE),
+        "offset": (lookup(batch["com"]) - grid) / C.OFFSET_SCALE,
+        "kpt": (lookup(kpt[..., :2].flatten(-2)) - grid.repeat(1, kpt.shape[-2], 1, 1)) / C.OFFSET_SCALE,
+        "kpt_ok": lookup((kpt[..., 2] > 0).float()).repeat_interleave(2, 1) > 0,
+        "flow": batch["flow"].view(N * T, S, S, 4).permute(0, 3, 1, 2).float() / C.FLOW_SCALE,
+        "fwd": bit(C.FWD), "bwd": bit(C.BWD),
+        "uv": batch["uv"].view(N * T, S, S, 3).permute(0, 3, 1, 2).float() / 255.0, "uv_ok": bit(C.UV),
+        "attr": lookup(batch["attr"]),
+        "has_flow": per_window("has_flow"), "has_body": per_window("has_body"),
+        "ids": ids.view(N * T, S, S), "shape": (N, T, S),
+    }
+
+
+def masked_mean(value, mask):
+    """Mean of `value` (N, C, H, W) over the pixels where `mask` (broadcastable) holds; 0 if none."""
+    mask = mask.expand_as(value)
+    return (value * mask).sum() / mask.sum().clamp(min=1)
+
+
+def centre_loss(logit, heat, skip):
+    """The penalty-reduced focal loss of CornerNet/CenterNet: exact centres are positives, their surroundings count less."""
+    p = torch.sigmoid(logit).clamp(1e-4, 1 - 1e-4)
+    pos = heat.ge(0.999) & ~skip
+    neg = ~heat.ge(0.999) & ~skip
+    lp = -((1 - p) ** 2 * torch.log(p))[pos].sum()
+    ln = -(((1 - heat) ** 4) * p ** 2 * torch.log(1 - p))[neg].sum()
+    return (lp + ln) / pos.sum().clamp(min=1)
+
+
+def dice_loss(logit, target, keep):
+    p = torch.sigmoid(logit) * keep
+    t = target.float() * keep
+    inter = (p * t).sum(dim=(1, 2, 3))
+    return (1 - (2 * inter + 1) / (p.sum(dim=(1, 2, 3)) + t.sum(dim=(1, 2, 3)) + 1)).mean()
+
+
+def pooled_embeddings(emb, ids, frames):
+    """Mean embedding of each fish in the chosen frames. emb (N, T, E, S, S), ids (N, T, S, S).
+    Returns unit vectors (N, len(frames), K + 1, E) and the pixel counts (N, len(frames), K + 1)."""
+    e = emb[:, frames].flatten(3).transpose(2, 3)                    # (N, F, S*S, E)
+    i = ids[:, frames].flatten(2)                                    # (N, F, S*S)
+    N, Fr, P, E = e.shape
+    sums = e.new_zeros(N, Fr, C.K_MAX + 1, E).scatter_add_(2, i.unsqueeze(-1).expand(-1, -1, -1, E), e)
+    count = e.new_zeros(N, Fr, C.K_MAX + 1).scatter_add_(2, i, torch.ones_like(i, dtype=e.dtype))
+    return F.normalize(sums / count.clamp(min=1).unsqueeze(-1), dim=-1), count
+
+
+def identity_loss(emb, ids, min_pixels=200, temperature=0.1):
+    """Pull together the embeddings of one fish at different times, push apart different fish of the same sequence."""
+    N, T = ids.shape[:2]
+    vec, count = pooled_embeddings(emb, ids, [0, T - 1])
+    total, n = emb.new_zeros(()), 0
+    for g in range(0, N - 1, 2):
+        v = vec[g:g + 2, :, 1:].reshape(-1, vec.shape[-1])           # (2 windows * 2 frames * K, E)
+        ok = count[g:g + 2, :, 1:].reshape(-1) >= min_pixels
+        who = torch.arange(C.K_MAX, device=v.device).repeat(4)
+        v, who = v[ok], who[ok]
+        if len(who) < 3:
+            continue
+        sim = v @ v.t() / temperature
+        eye = torch.eye(len(who), dtype=torch.bool, device=v.device)
+        same = who[:, None].eq(who[None]) & ~eye
+        logp = sim - torch.logsumexp(sim.masked_fill(eye, float("-inf")), dim=1, keepdim=True)
+        has = same.any(1)
+        if has.any():
+            total = total + (-(logp * same).sum(1)[has] / same.sum(1)[has]).mean()
+            n += 1
+    return total / max(n, 1)
+
+
+WEIGHTS = {"fish": 1.0, "dice": 1.0, "body": 0.5, "amodal": 0.5, "centre": 1.0, "offset": 4.0, "kpt": 4.0, "flow": 2.0,
+           "uv": 2.0, "attr": 0.5, "emb": 0.3}
+
+
+def losses(out, tgt):
+    """out: {head: (N * T, C, S, S)} as the network gives them. Returns ({name: loss}, weighted total)."""
+    out = {k: v.float() for k, v in out.items()}
+    N, T, S = tgt["shape"]
+    fish, keep = tgt["fish"], ~tgt["ignore"]
+    L = {}
+    L["fish"] = masked_mean(F.binary_cross_entropy_with_logits(out["fish"], fish.float(), reduction="none"), keep)
+    L["dice"] = dice_loss(out["fish"], fish, keep.float())
+    L["body"] = masked_mean(F.binary_cross_entropy_with_logits(out["body"], tgt["body"].float(), reduction="none"), fish & tgt["has_body"])
+    L["amodal"] = F.binary_cross_entropy_with_logits(out["amodal"], tgt["amodal"].float())
+    L["centre"] = centre_loss(out["centre"], tgt["heat"], tgt["no_centre"])
+    L["offset"] = masked_mean((out["offset"] - tgt["offset"]).abs(), fish)
+    L["kpt"] = masked_mean((out["kpt"] - tgt["kpt"]).abs(), fish & tgt["kpt_ok"])
+    err = (out["flow"] - tgt["flow"]).abs()
+    L["flow"] = 0.5 * (masked_mean(err[:, :2], tgt["fwd"]) + masked_mean(err[:, 2:], tgt["bwd"]))
+    L["uv"] = masked_mean((torch.sigmoid(out["uv"]) - tgt["uv"]).abs(), tgt["uv_ok"])
+    a, ta = out["attr"], tgt["attr"]
+    L["attr"] = (masked_mean((a[:, [0, 2, 3, 4]] - ta[:, [0, 2, 3, 4]]).abs(), fish)
+                 + masked_mean(F.binary_cross_entropy_with_logits(a[:, 1:2], ta[:, 1:2], reduction="none"), fish))
+    L["emb"] = identity_loss(out["emb"].unflatten(0, (N, T)), tgt["ids"].unflatten(0, (N, T)))
+    return L, sum(WEIGHTS[k] * v for k, v in L.items())
+
+
+def hide_cells(x, generator=None, share=0.5, cells=(16, 32, 64)):
+    """Blank a random half of a grid of square cells, each crop with its own cell size, filling with the crop's mean.
+    x: (N, 3, S, S). Returns (the masked crops, the mask (N, 1, S, S), true where hidden)."""
+    N, _, S, _ = x.shape
+    hidden = torch.zeros(N, 1, S, S, dtype=torch.bool, device=x.device)
+    for i in range(N):
+        cell = cells[int(torch.randint(len(cells), (1,), generator=generator, device=x.device))]
+        g = torch.rand(1, 1, S // cell, S // cell, generator=generator, device=x.device) < share
+        hidden[i] = F.interpolate(g.float(), scale_factor=float(cell), mode="nearest")[0].bool()
+    return torch.where(hidden, x.mean(dim=(2, 3), keepdim=True), x), hidden
+
+
+def picture_loss(pred, x, hidden):
+    """Squared error on the hidden cells only."""
+    return masked_mean((pred.float() - x) ** 2, hidden)
