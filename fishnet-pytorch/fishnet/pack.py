@@ -124,7 +124,8 @@ def pack(seq, out, frames=None):
             tab["size"][t, k], tab["bbox"][t, k], tab["area"][t, k] = float(np.hypot(ab[2], ab[3])), a["bbox"], a["area"]
             tab["occlusion"][t, k], tab["truncated"][t, k], tab["unscored"][t, k] = a["occlusion"], a["truncated"], a["unscored"]
             at = a["attributes"]
-            tab["length_mm"][k], tab["sex"][k], tab["girth"][k] = at["standard_length_mm"], at["sex"] == "M", at["girth"]
+            tab["length_mm"][k], tab["sex"][k] = at["standard_length_mm"], at["sex"] == "M"
+            tab["girth"][k] = at.get("girth", (1.0, 1.0))             # not written by the earliest label files
             tab["individual"][k] = at.get("individual_id", -1)
         flg[idm > 0] &= ~np.uint8(C.IGNORE)
         if has_flow:
