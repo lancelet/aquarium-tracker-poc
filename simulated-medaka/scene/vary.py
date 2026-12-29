@@ -114,6 +114,13 @@ def wider(seed, matched):
     shoal = {"length_mm": [round(u(12.0, 16.0), 1), round(u(28.0, 36.0), 1)], "girth_width": [1.0, round(u(1.2, 1.4), 2)],
              "girth_depth": [0.95, round(u(1.08, 1.2), 2)]}
     behaviour = {"depth_pref": [round(u(0.006, 0.02), 3), round(u(0.16, 0.24), 3)], "depth_pref_shape": round(u(1.4, 4.0), 2)}
+    if seed % 3 == 0:
+        # the hard third: fish crowd together under the camera and go in under the plants, so that many are partly
+        # hidden by a plant or by one another (what the network trained on sets 1 to 3 found least often)
+        behaviour.update({"home": [round(u(0.05, 0.07), 3), round(u(0.035, 0.045), 3)], "home_gain": 2.0, "avoid_gain": round(u(0.5, 1.0), 2),
+                          "attract_gain": round(u(0.3, 0.5), 2), "cover_gain": round(u(0.5, 1.2), 2), "cover_sparse": 0.5, "cover_dense": 0.85})
+        if matched:
+            P["matched_strands"] = int(u(1800, 2800))
     post = {"exposure": round(u(0.95, 1.3), 3), "bloom": round(u(0.3, 1.4), 2), "bloom_threshold": round(u(0.30, 0.55), 2),
             "soft_sigma_at_1920": round(logu(0.35, 1.3), 2), "saturation": round(u(0.85, 1.15), 3),
             "white_balance": [round(u(0.95, 1.05), 3), 1.0, round(u(0.95, 1.05), 3)], "noise": round(u(0.006, 0.018), 4),
