@@ -1,0 +1,65 @@
+"""From the network's per-pixel outputs for one frame to a list of fish.
+
+A fish is a peak of the centre map. Every fish pixel votes for a centre (its position plus its offset output) and
+joins the nearest peak within `radius` pixels of its vote; a fish's other numbers are means over its pixels.
+"""
+import torch
+import torch.nn.functional as F
+
+from . import config as C
+
+
+@torch.no_grad()
+def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30):
+    """out: {head: (1, channels, H, W)}. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
+    (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak), `label` (H, W) on the device: 1 + row, 0 for no fish."""
+    heat = torch.sigmoid(out["centre"][0, 0].float())
+    H, W = heat.shape
+    dev = heat.device
+    top = F.max_pool2d(heat[None, None], window, 1, window // 2)[0, 0]
+    ys, xs = ((top == heat) & (heat > centre_at)).nonzero(as_tuple=True)
+    order = heat[ys, xs].argsort(descending=True)[:most]
+    peak = torch.stack([xs[order], ys[order]], 1).float()
+    score = heat[ys[order], xs[order]]
+    n = len(peak)
+    label = torch.zeros(H, W, dtype=torch.long, device=dev)
+    py, px = (out["fish"][0, 0] > torch.logit(torch.tensor(fish_at)).item()).nonzero(as_tuple=True)
+    empty = {"xy": torch.zeros(0, 2), "score": torch.zeros(0), "area": torch.zeros(0), "box": torch.zeros(0, 4), "fwd": torch.zeros(0, 2),
+             "bwd": torch.zeros(0, 2), "kpt": torch.zeros(0, len(C.KEYPOINTS), 2), "attr": torch.zeros(0, len(C.ATTRS)),
+             "emb": torch.zeros(0, C.HEADS["emb"]), "peak": torch.zeros(0, 2)}
+    if n == 0 or len(px) == 0:
+        return empty, label
+    pos = torch.stack([px, py], 1).float()
+    vote = pos + out["offset"][0][:, py, px].float().t() * C.OFFSET_SCALE
+    dist, near = torch.cdist(vote, peak).min(1)
+    joined = dist <= radius
+    idx = near[joined]
+    count = torch.bincount(idx, minlength=n).float()
+
+    def mean(values, weight=None):                         # (pixels of fish, D) -> (n, D)
+        w = torch.ones(len(idx), device=dev) if weight is None else weight
+        total = torch.zeros(n, values.shape[1], device=dev).index_add_(0, idx, values * w[:, None])
+        return total / torch.zeros(n, device=dev).index_add_(0, idx, w).clamp(min=1e-6)[:, None]
+
+    at = lambda name: out[name][0][:, py, px].float().t()[joined]
+    body = (out["body"][0, 0][py, px][joined] > 0).float()
+    enough_body = torch.zeros(n, device=dev).index_add_(0, idx, body) >= 20
+    flow_all, flow_body = mean(at("flow")), mean(at("flow"), body + 1e-6)
+    flow = torch.where(enough_body[:, None], flow_body, flow_all) * C.FLOW_SCALE
+    xy = torch.where(count[:, None] > 0, mean(vote[joined]), peak)
+    kpt = mean(pos[joined].repeat(1, len(C.KEYPOINTS)) + at("kpt") * C.OFFSET_SCALE).view(n, -1, 2)
+    p = pos[joined]
+    lo = torch.full((n, 2), float("inf"), device=dev).scatter_reduce_(0, idx[:, None].expand(-1, 2), p, "amin")
+    hi = torch.full((n, 2), float("-inf"), device=dev).scatter_reduce_(0, idx[:, None].expand(-1, 2), p, "amax")
+    keep = count >= min_pixels
+    renumber = torch.zeros(n + 1, dtype=torch.long, device=dev)
+    renumber[1:][keep] = torch.arange(1, int(keep.sum()) + 1, device=dev)
+    label[py[joined], px[joined]] = renumber[idx + 1]
+    fish = {"xy": xy, "score": score, "area": count, "box": torch.cat([lo, hi], 1), "fwd": flow[:, :2], "bwd": flow[:, 2:], "kpt": kpt,
+            "attr": mean(at("attr")), "emb": F.normalize(mean(at("emb")), dim=1), "peak": peak}
+    return {k: v[keep].cpu() for k, v in fish.items()}, label
+
+
+def body_length(kpt):
+    """Snout to middle to tail base, in pixels: (n, 6, 2) -> (n,)."""
+    return (kpt[:, 0] - kpt[:, 3]).norm(dim=1) + (kpt[:, 3] - kpt[:, 4]).norm(dim=1)
