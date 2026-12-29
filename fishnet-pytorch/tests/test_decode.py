@@ -44,3 +44,54 @@ class Decode(unittest.TestCase):
         fish, label = decode(out)
         self.assertEqual(len(fish["xy"]), 0)
         self.assertEqual(int(label.max()), 0)
+
+
+class UnjoinedPixels(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.seq = Sequence(toy_sequence(cls.dir.name + "/toy"))
+        cls.out = label_outputs(cls.seq, 0, torch.device("cpu"))
+        cls.ids = torch.from_numpy(np.asarray(cls.seq.arrays["ids"][0]).astype(np.int64))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def overlap(self, label, k):
+        mine = label == int(label[self.ids == k + 1].mode().values)
+        return float((mine & (self.ids == k + 1)).sum() / (mine | (self.ids == k + 1)).sum())
+
+    def test_a_fish_with_no_centre_is_still_a_fish(self):
+        out = {k: v.clone() for k, v in self.out.items()}
+        x, y = np.rint(self.seq.tab["com"][0, 2]).astype(int)
+        out["centre"][..., y - 20:y + 20, x - 20:x + 20] = -20.0
+        fish, label = decode(out)
+        self.assertEqual(len(fish["xy"]), 3)
+        self.assertEqual(int(fish["rescued"].sum()), 1)
+        j = int(fish["rescued"].nonzero()[0])
+        self.assertLess(np.linalg.norm(fish["xy"][j].numpy() - self.seq.tab["com"][0, 2]), 1.0)
+        self.assertGreater(self.overlap(label, 2), 0.98)
+        lost, _ = decode(out, rescue=False)
+        self.assertEqual(len(lost["xy"]), 2)
+
+    def test_a_tail_whose_votes_fall_short_stays_with_its_fish(self):
+        out = {k: v.clone() for k, v in self.out.items()}
+        c = self.seq.tab["com"][0, 2]
+        ys, xs = np.mgrid[0:out["offset"].shape[2], 0:out["offset"].shape[3]] * 2
+        end = torch.from_numpy(((self.ids.numpy()[::2, ::2] == 3) & (np.hypot(xs - c[0], ys - c[1]) > 22)))
+        out["offset"][0][:, end] *= 0.0                                         # these pixels vote for themselves
+        fish, label = decode(out)
+        self.assertEqual(len(fish["xy"]), 3)
+        self.assertFalse(bool(fish["rescued"].any()))
+        self.assertGreater(self.overlap(label, 2), 0.98)
+        self.assertLess(np.linalg.norm(fish["xy"][[int(label[self.ids == 3].mode().values) - 1]].numpy() - c), 1.0)
+        _, short = decode(out, rescue=False)
+        self.assertLess(self.overlap(short, 2), 0.9)
+
+    def test_a_speck_touching_nothing_is_dropped(self):
+        out = {k: v.clone() for k, v in self.out.items()}
+        out["fish"][..., 5:12, 5:12] = 20.0
+        fish, label = decode(out)
+        self.assertEqual(len(fish["xy"]), 3)
+        self.assertEqual(int(label[5:12, 5:12].max()), 0)

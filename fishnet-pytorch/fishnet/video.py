@@ -53,8 +53,8 @@ def draw(frame, label, fish, ids, trails, dim=0.8, tint=0.45):
         if len(trail) > 1:
             cv2.polylines(out, [np.array(trail, np.int32)], False, col, 2, cv2.LINE_AA)
         cv2.circle(out, (int(round(x)), int(round(y))), 4, (255, 255, 255), -1, cv2.LINE_AA)
-        cv2.putText(out, str(int(tid)), (int(x) + 8, int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 3, cv2.LINE_AA)
-        cv2.putText(out, str(int(tid)), (int(x) + 8, int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, col, 2, cv2.LINE_AA)
+        cv2.putText(out, str(int(tid)), (int(x) + 8, int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 0, 0), 5, cv2.LINE_AA)
+        cv2.putText(out, str(int(tid)), (int(x) + 8, int(y) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, col, 2, cv2.LINE_AA)
     return out
 
 

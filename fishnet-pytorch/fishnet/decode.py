@@ -8,7 +8,13 @@ Distances scale with the fish. Each peak has a length, read from the key points 
 `apart` lengths of a stronger one is the same fish and is dropped (a large fish can raise several bumps; with
 merge="vote", only if the weaker peak's own vote lands nearer the stronger peak than itself), and a
 pixel joins a peak if its vote lands within `reach` lengths of it, at least `radius` pixels.
+
+Fish pixels that joined no peak are not thrown away (`rescue`). They are taken a connected patch at a time. A patch
+that touches a fish, is no larger than it and votes for a centre within `attach` lengths of that fish's is part of
+that fish (a tail, a fin). Otherwise a patch of `new_pixels` or more is a fish of its own, one whose centre the
+centre map did not mark; a smaller patch goes to the fish it touches, or is dropped if it touches none.
 """
+import cv2
 import torch
 import torch.nn.functional as F
 
@@ -16,9 +22,10 @@ from . import config as C
 
 
 @torch.no_grad()
-def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="near"):
+def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="near", rescue=True,
+           attach=0.35, new_pixels=300):
     """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
-    (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak), `label` (H, W) on the device: 1 + row, 0 for no fish."""
+    (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak, rescued), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
     H, W = heat.shape
     dev = heat.device
@@ -46,34 +53,51 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
         else:
             peak, score, length = peak[:most], score[:most], length[:most]
         limit = (reach * length).clamp(min=radius)
+    else:
+        length = torch.zeros(0, device=dev)
     n = len(peak)
     label = torch.zeros(H, W, dtype=torch.long, device=dev)
     py, px = (out["fish"][0, 0] > torch.logit(torch.tensor(fish_at)).item()).nonzero(as_tuple=True)
     empty = {"xy": torch.zeros(0, 2), "score": torch.zeros(0), "area": torch.zeros(0), "box": torch.zeros(0, 4), "fwd": torch.zeros(0, 2),
              "bwd": torch.zeros(0, 2), "kpt": torch.zeros(0, len(C.KEYPOINTS), 2), "attr": torch.zeros(0, len(C.ATTRS)),
-             "emb": torch.zeros(0, C.HALF["emb"]), "peak": torch.zeros(0, 2)}
-    if n == 0 or len(px) == 0:
+             "emb": torch.zeros(0, C.HALF["emb"]), "peak": torch.zeros(0, 2), "rescued": torch.zeros(0, dtype=torch.bool)}
+    if len(px) == 0 or (n == 0 and not rescue):
         return empty, label
     pos = torch.stack([px, py], 1).float()
     hy, hx = py // 2, px // 2
     cell = torch.stack([hx * 2, hy * 2], 1).float()            # the pixel each half-size value is for
     vote = cell + out["offset"][0][:, hy, hx].float().t() * C.OFFSET_SCALE
-    dist, near = (torch.cdist(vote, peak) / limit[None]).min(1)
-    joined = dist <= 1.0
-    idx = near[joined]
+    if n:
+        dist, near = (torch.cdist(vote, peak) / limit[None]).min(1)
+        whose = torch.where(dist <= 1.0, near, -1)             # per fish pixel: the row of its fish, -1 for none yet
+    else:
+        whose = torch.full((len(px),), -1, dtype=torch.long, device=dev)
+    sure = whose >= 0                                          # pixels whose own vote put them in their fish
+    rescued = torch.zeros(n, dtype=torch.bool, device=dev)
+    if rescue and not sure.all():
+        whose, extra, extra_score = _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels)
+        sure = sure | (whose >= n)
+        peak, score = torch.cat([peak, extra]), torch.cat([score, extra_score.clamp(min=centre_at)])
+        rescued = torch.cat([rescued, torch.ones(len(extra), dtype=torch.bool, device=dev)])
+        n = len(peak)
+    if n == 0:
+        return empty, label
+    joined = whose >= 0
+    idx = whose[joined]
     count = torch.bincount(idx, minlength=n).float()
+    core = sure[joined].float()
 
-    def mean(values, weight=None):                         # (pixels of fish, D) -> (n, D)
-        w = torch.ones(len(idx), device=dev) if weight is None else weight
+    def mean(values, weight=None):                         # (pixels of fish, D) -> (n, D), over the pixels sure of their fish
+        w = core if weight is None else weight * core
         total = torch.zeros(n, values.shape[1], device=dev).index_add_(0, idx, values * w[:, None])
         return total / torch.zeros(n, device=dev).index_add_(0, idx, w).clamp(min=1e-6)[:, None]
 
     at = lambda name: out[name][0][:, hy, hx].float().t()[joined]
     body = (out["body"][0, 0][py, px][joined] > 0).float()
-    enough_body = torch.zeros(n, device=dev).index_add_(0, idx, body) >= 20
+    enough_body = torch.zeros(n, device=dev).index_add_(0, idx, body * core) >= 20
     flow_all, flow_body = mean(at("flow")), mean(at("flow"), body + 1e-6)
     flow = torch.where(enough_body[:, None], flow_body, flow_all) * C.FLOW_SCALE
-    xy = torch.where(count[:, None] > 0, mean(vote[joined]), peak)
+    xy = torch.where(torch.zeros(n, device=dev).index_add_(0, idx, core)[:, None] > 0, mean(vote[joined]), peak)
     kpt = mean(cell[joined].repeat(1, len(C.KEYPOINTS)) + at("kpt") * C.OFFSET_SCALE).view(n, -1, 2)
     p = pos[joined]
     lo = torch.full((n, 2), float("inf"), device=dev).scatter_reduce_(0, idx[:, None].expand(-1, 2), p, "amin")
@@ -83,8 +107,46 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
     renumber[1:][keep] = torch.arange(1, int(keep.sum()) + 1, device=dev)
     label[py[joined], px[joined]] = renumber[idx + 1]
     fish = {"xy": xy, "score": score, "area": count, "box": torch.cat([lo, hi], 1), "fwd": flow[:, :2], "bwd": flow[:, 2:], "kpt": kpt,
-            "attr": mean(at("attr")), "emb": F.normalize(mean(at("emb")), dim=1), "peak": peak}
+            "attr": mean(at("attr")), "emb": F.normalize(mean(at("emb")), dim=1), "peak": peak, "rescued": rescued}
     return {k: v[keep].cpu() for k, v in fish.items()}, label
+
+
+def _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels):
+    """Give the fish pixels that joined no peak to a fish, a connected patch at a time (see the top of the file).
+    Returns (whose, centres of the new fish, their centre-map values); new fish are rows len(peak) and up."""
+    H, W = heat.shape
+    dev, n = heat.device, len(peak)
+    free = whose < 0
+    fy, fx = py[free], px[free]
+    left = torch.zeros(H, W, dtype=torch.uint8, device=dev)
+    left[fy, fx] = 1
+    m, patches = cv2.connectedComponents(left.cpu().numpy(), connectivity=8)
+    m -= 1
+    patch = torch.from_numpy(patches).to(dev)[fy, fx].long() - 1
+    area = torch.bincount(patch, minlength=m).float()
+    centre = torch.zeros(m, 2, device=dev).index_add_(0, patch, vote[free]) / area[:, None]
+    give = torch.zeros(m, dtype=torch.bool, device=dev)
+    to = torch.zeros(m, dtype=torch.long, device=dev)
+    if n:
+        label = torch.zeros(H, W, device=dev)
+        label[py, px] = (whose + 1).float()
+        touch = F.max_pool2d(label[None, None], 5, 1, 2)[0, 0][fy, fx].long()          # a fish within two pixels, 0 for none
+        border = torch.zeros(m * (n + 1), device=dev).index_add_(0, patch * (n + 1) + touch, torch.ones(len(patch), device=dev)).view(m, n + 1)[:, 1:]
+        to = border.argmax(1)
+        touches = border.sum(1) > 0
+        count = torch.bincount(whose[~free], minlength=n).float()
+        xy = torch.zeros(n, 2, device=dev).index_add_(0, whose[~free], vote[~free]) / count.clamp(min=1)[:, None]
+        xy = torch.where(count[:, None] > 0, xy, peak)
+        agrees = (centre - xy[to]).norm(dim=1) <= attach * length[to]
+        give = touches & ((agrees & (area <= count[to])) | (area < new_pixels))
+    new = ~give & (area >= new_pixels)
+    target = torch.full((m,), -1, dtype=torch.long, device=dev)
+    target[give] = to[give]
+    target[new] = n + torch.arange(int(new.sum()), device=dev)
+    whose = whose.clone()
+    whose[free] = target[patch]
+    best = torch.zeros(m, device=dev).scatter_reduce_(0, patch, heat[fy, fx], "amax")
+    return whose, centre[new], best[new]
 
 
 def body_length(kpt):

@@ -110,13 +110,28 @@ def score(a):
         pairs = [(j, i) for i, j in pair_up(mxy, fxy, reach)] if len(mxy) and len(fxy) else []       # (found, mark)
         clear = np.array([bool(m.get("clear", True)) for m in marks["fish"]], bool)
         got = {i for _, i in pairs}
+        strict = {}
+        tracks = os.path.join(a.results, "tracks", f"{marks['clip']}-f{marks['frame']:04d}.png")
+        if os.path.exists(tracks):
+            under = covering(cv2.imread(tracks, cv2.IMREAD_UNCHANGED), mxy)
+            seen = np.unique(cv2.imread(tracks, cv2.IMREAD_UNCHANGED))
+            seen = seen[seen > 0]
+            first = {}                                       # one mark for each track: a track over two marks finds one of them
+            for i, tid in enumerate(under):
+                if tid and tid not in first:
+                    first[tid] = i
+            ok = set(first.values())
+            strict = {"clear_found_strict": int(sum(clear[i] for i in ok)), "unsure_found_strict": int(sum(not clear[i] for i in ok)),
+                      "found_strict": len(seen), "found_marked_strict": len(first),
+                      "marks_sharing_a_track": int(sum(1 for i, tid in enumerate(under) if tid and first[tid] != i)),
+                      "marks_not_found_strict": [dict(marks["fish"][i]) for i in range(len(mxy)) if i not in ok]}
         row = {"clip": marks["clip"], "frame": marks["frame"], "split": "test" if "test" in marks["clip"] else "val",
                "clear": int(clear.sum()), "clear_found": int(sum(clear[i] for i in got)),
                "unsure": int((~clear).sum()), "unsure_found": int(sum(not clear[i] for i in got)),
                "found": len(found), "found_marked": len(pairs),
                "marks_not_found": [dict(marks["fish"][i]) for i in range(len(mxy)) if i not in got],
                "found_not_marked": [{"x": f["xy"][0], "y": f["xy"][1], "track": f["track"], "score": f["score"], "length_px": f["length_px"]}
-                                    for j, f in enumerate(found) if j not in {j for j, _ in pairs}]}
+                                    for j, f in enumerate(found) if j not in {j for j, _ in pairs}], **strict}
         rows.append(row)
     out = {"marks": a.marks, "results": a.results, "frames": rows}
     for split in ("val", "test", "all"):
@@ -127,8 +142,24 @@ def score(a):
         out[split] = s
         print(f"{split}: {len(part)} frames; clear marks found {s['clear_found']}/{s['clear']}, unsure marks found {s['unsure_found']}/{s['unsure']}, "
               f"found fish with a mark {s['found_marked']}/{s['found']}", flush=True)
+        if part and all("found_strict" in r for r in part):
+            t = {k: sum(r[k] for r in part) for k in ("clear_found_strict", "unsure_found_strict", "found_strict", "found_marked_strict", "marks_sharing_a_track")}
+            out[split].update(t)
+            print(f"{split}, mask over the mark: clear marks found {t['clear_found_strict']}/{s['clear']}, unsure {t['unsure_found_strict']}/{s['unsure']}, "
+                  f"found fish with a mark {t['found_marked_strict']}/{t['found_strict']}, marks sharing a fish {t['marks_sharing_a_track']}", flush=True)
     with open(a.out, "w") as fh:
         json.dump(out, fh, indent=1)
+
+
+def covering(tracks, points, within=8):
+    """The track whose mask covers each point, or comes within `within` pixels of it (the commonest there); 0 for none."""
+    H, W = tracks.shape
+    out = []
+    for x, y in np.rint(points).astype(int):
+        part = tracks[max(y - within, 0):min(y + within + 1, H), max(x - within, 0):min(x + within + 1, W)]
+        part = part[part > 0]
+        out.append(int(np.bincount(part).argmax()) if len(part) else 0)
+    return out
 
 
 def sweep(a):

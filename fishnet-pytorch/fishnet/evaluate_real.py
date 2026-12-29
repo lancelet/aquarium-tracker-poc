@@ -16,6 +16,7 @@ picture and one with the found fish drawn on, to be checked by eye.
                                also find, and how many of ours it has. It is known to be poor; it is a comparison only.
 """
 import argparse
+import glob
 import json
 import os
 import sys
@@ -79,7 +80,8 @@ def pulled_back(other, flow):
     return F.grid_sample(other, grid, mode="bilinear", padding_mode="border", align_corners=True)
 
 
-def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60, centre_at=0.3, start_at=0.4, min_frames=5):
+def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60, centre_at=0.3, start_at=0.4, min_frames=5, keep=None, **how):
+    """keep: (path, frames): the track of every pixel at those frames, as pictures, for fishnet.audit. how: options of decode."""
     T, H, W = frames.shape[:3]
     dev = runner.dev
     per_frame, labels, flows = [], [], []
@@ -87,7 +89,7 @@ def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60, 
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     base = {"blobs": [], "ours_with_blob": 0, "ours": 0, "blobs_with_ours": 0}
     for t, out in runner.outputs(frames):
-        fish, label = decode(out, centre_at=centre_at)
+        fish, label = decode(out, centre_at=centre_at, **how)
         per_frame.append(fish)
         labels.append(label.to("cpu").numpy().astype(np.uint8))
         if t > 0 and t % 5 == 0 and (label > 0).any():
@@ -115,6 +117,10 @@ def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60, 
     if film_path:
         trails = {}
         write_film(film_path, (draw(np.asarray(frames[t]), labels[t], per_frame[t], ids[t], trails) for t in range(T)), (H, W), meta["fps"])
+    if keep:
+        for t in keep[1]:
+            if t < T:
+                cv2.imwrite(f"{keep[0]}-f{t:04d}.png", np.concatenate([[0], np.minimum(ids[t], 255)]).astype(np.uint8)[labels[t]])
     if stills:
         path, count = stills
         for t in still_frames(T, count):
@@ -174,9 +180,18 @@ def main():
     ap.add_argument("--start-at", type=float, default=0.4, help="how sure for a found fish to start a track")
     ap.add_argument("--min-frames", type=int, default=5, help="tracks seen in fewer frames are dropped")
     ap.add_argument("--frames", type=int)
+    ap.add_argument("--restart", type=int, default=0, help="forget the recurrent state every so many frames")
+    ap.add_argument("--merge", default="near", choices=("near", "vote"))
+    ap.add_argument("--no-rescue", action="store_true", help="drop fish pixels that joined no centre, as decoding first did")
+    ap.add_argument("--marks", help="folder of by-eye marks: keep each pixel's track at the marked frames, for fishnet.audit")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
-    runner = Runner(a.model)
+    runner = Runner(a.model, restart=a.restart)
+    marked = {}
+    for path in sorted(glob.glob(os.path.join(a.marks, "*.json"))) if a.marks else []:
+        with open(path) as fh:
+            m = json.load(fh)
+        marked.setdefault(m["clip"], []).append(m["frame"])
     summary = {}
     for name in sorted(os.listdir(a.clips)):
         if not os.path.exists(os.path.join(a.clips, name, "meta.json")) or (a.only and name not in a.only.split(",")):
@@ -187,9 +202,13 @@ def main():
         plate = plate_for(a.pools, meta["times"][len(meta["times"]) // 2]) if a.pools else None
         if a.stills:
             os.makedirs(os.path.join(a.out, "stills"), exist_ok=True)
+        if name in marked:
+            os.makedirs(os.path.join(a.out, "tracks"), exist_ok=True)
         summary[name], rows = run_clip(runner, frames, meta, plate, os.path.join(a.out, name + ".mp4") if a.films else None,
                                        (os.path.join(a.out, "stills", name), a.stills) if a.stills else None,
-                                       centre_at=a.centre_at, start_at=a.start_at, min_frames=a.min_frames)
+                                       centre_at=a.centre_at, start_at=a.start_at, min_frames=a.min_frames,
+                                       keep=(os.path.join(a.out, "tracks", name), marked[name]) if name in marked else None,
+                                       merge=a.merge, rescue=not a.no_rescue)
         with open(os.path.join(a.out, name + ".json"), "w") as fh:
             json.dump({"clip": name, "fps": meta["fps"], "times": meta["times"][:len(rows)], "frames": rows}, fh)
         s = summary[name]
@@ -198,7 +217,7 @@ def main():
               f"(not moving {s['motion_match_error_not_moving']:.2f}, classical {s['motion_match_error_classical']:.2f})", flush=True)
     with open(os.path.join(a.out, "summary.json"), "w") as fh:
         json.dump({"model": a.model, "commit": os.environ.get("GIT_COMMIT", "unknown"), "centre_at": a.centre_at, "start_at": a.start_at,
-                   "min_frames": a.min_frames, "clips": summary}, fh, indent=1)
+                   "min_frames": a.min_frames, "restart": a.restart, "merge": a.merge, "rescue": not a.no_rescue, "clips": summary}, fh, indent=1)
 
 
 if __name__ == "__main__":
