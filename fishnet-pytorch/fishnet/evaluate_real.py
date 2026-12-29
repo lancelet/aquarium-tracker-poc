@@ -29,6 +29,7 @@ from . import config as C
 from .audit import still_frames
 from .decode import body_length, decode
 from .infer import Runner, drop_short, follow
+from .tracker import Tracker
 from .metrics import pair_up
 from .real import fish_like, open_store
 from .video import draw, write_film
@@ -78,7 +79,7 @@ def pulled_back(other, flow):
     return F.grid_sample(other, grid, mode="bilinear", padding_mode="border", align_corners=True)
 
 
-def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60):
+def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60, centre_at=0.3, start_at=0.4, min_frames=5):
     T, H, W = frames.shape[:3]
     dev = runner.dev
     per_frame, labels, flows = [], [], []
@@ -86,7 +87,7 @@ def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60):
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     base = {"blobs": [], "ours_with_blob": 0, "ours": 0, "blobs_with_ours": 0}
     for t, out in runner.outputs(frames):
-        fish, label = decode(out)
+        fish, label = decode(out, centre_at=centre_at)
         per_frame.append(fish)
         labels.append(label.to("cpu").numpy().astype(np.uint8))
         if t > 0 and t % 5 == 0 and (label > 0).any():
@@ -110,7 +111,7 @@ def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60):
             base["ours"] += len(xy)
             base["ours_with_blob"] += len(pairs)
             base["blobs_with_ours"] += len(pairs)
-    ids = drop_short(follow(per_frame))
+    ids = drop_short(follow(per_frame, Tracker(new_at=start_at)), min_frames)
     if film_path:
         trails = {}
         write_film(film_path, (draw(np.asarray(frames[t]), labels[t], per_frame[t], ids[t], trails) for t in range(T)), (H, W), meta["fps"])
@@ -169,6 +170,9 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--films", action="store_true")
     ap.add_argument("--stills", type=int, default=0)
+    ap.add_argument("--centre-at", type=float, default=0.3, help="how sure the centre map must be for a fish to be found")
+    ap.add_argument("--start-at", type=float, default=0.4, help="how sure for a found fish to start a track")
+    ap.add_argument("--min-frames", type=int, default=5, help="tracks seen in fewer frames are dropped")
     ap.add_argument("--frames", type=int)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -184,7 +188,8 @@ def main():
         if a.stills:
             os.makedirs(os.path.join(a.out, "stills"), exist_ok=True)
         summary[name], rows = run_clip(runner, frames, meta, plate, os.path.join(a.out, name + ".mp4") if a.films else None,
-                                       (os.path.join(a.out, "stills", name), a.stills) if a.stills else None)
+                                       (os.path.join(a.out, "stills", name), a.stills) if a.stills else None,
+                                       centre_at=a.centre_at, start_at=a.start_at, min_frames=a.min_frames)
         with open(os.path.join(a.out, name + ".json"), "w") as fh:
             json.dump({"clip": name, "fps": meta["fps"], "times": meta["times"][:len(rows)], "frames": rows}, fh)
         s = summary[name]
@@ -192,7 +197,8 @@ def main():
               f"{s['tracks_spanning_the_whole_clip']} for the whole clip, motion match {s['motion_match_error_predicted']:.2f} "
               f"(not moving {s['motion_match_error_not_moving']:.2f}, classical {s['motion_match_error_classical']:.2f})", flush=True)
     with open(os.path.join(a.out, "summary.json"), "w") as fh:
-        json.dump({"model": a.model, "commit": os.environ.get("GIT_COMMIT", "unknown"), "clips": summary}, fh, indent=1)
+        json.dump({"model": a.model, "commit": os.environ.get("GIT_COMMIT", "unknown"), "centre_at": a.centre_at, "start_at": a.start_at,
+                   "min_frames": a.min_frames, "clips": summary}, fh, indent=1)
 
 
 if __name__ == "__main__":
