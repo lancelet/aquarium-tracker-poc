@@ -133,10 +133,12 @@ def cut_window(seq, t0, frames, centre, scale, angle, mirror, size):
 
 
 class SyntheticPairs(Dataset):
-    def __init__(self, sequences, frames=8, size=512, length=10000, fixed=False, scale=(0.6, 1.5), flow_weight=2.0, gap=24, hard=3.0):
+    def __init__(self, sequences, frames=8, size=512, length=10000, fixed=False, scale=(0.6, 1.5), flow_weight=2.0, gap=24, hard=3.0, favour=None):
         self.seqs, self.frames, self.size, self.length, self.fixed, self.scale, self.gap = sequences, frames, size, length, fixed, scale, gap
         self.hard = hard                                     # how many times more often a crop is aimed at a hard fish
         w = np.array([max(s.frames - frames + 1, 0) * (flow_weight if s.meta["has_flow"] else 1.0) for s in sequences], np.float64)
+        for prefix, times in (favour or {}).items():            # sequences whose names start so are drawn this many times as often
+            w *= np.array([times if s.meta["name"].startswith(prefix) else 1.0 for s in sequences])
         self.weights = w / w.sum()
 
     def __len__(self):
@@ -227,6 +229,40 @@ class RealCrops(Dataset):
         if rng.random() < 0.5:
             crop = crop[:, ::-1]
         return torch.from_numpy(np.ascontiguousarray(crop))
+
+
+def hide_fish(batch, share=0.5, generator=None):
+    """Cover part of a fish for a few frames in some windows, so that it can only be placed by remembering it.
+    batch: on the device, as collate_pairs gives it; changed in place. In the covered frames a box that follows the
+    fish is filled with another part of the same picture; there the fish is no longer visible (ids 0), but its centre
+    and its whole outline (amodal) are still asked for. Never in a window's first three frames."""
+    rgb, ids, flags = batch["rgb"], batch["ids"], batch["flags"]
+    N, T, S = ids.shape[:3]
+    r = lambda lo, hi: int(torch.randint(lo, hi + 1, (1,), generator=generator).item())
+    if T < 6:
+        return batch
+    for n in range(N):
+        if torch.rand(1, generator=generator).item() >= share:
+            continue
+        t0 = r(3, T - 3)
+        t1 = min(T, t0 + r(2, 6))
+        seen = batch["seen"][n, t0:t1].all(0) & (batch["com"][n, t0:t1] > 8).all(-1).all(0) & (batch["com"][n, t0:t1] < S - 8).all(-1).all(0)
+        ks = seen.nonzero().flatten()
+        if not len(ks):
+            continue
+        k = int(ks[r(0, len(ks) - 1)])
+        w, h = r(48, 140), r(48, 140)
+        dx, dy = r(-w // 3, w // 3), r(-h // 3, h // 3)
+        sx, sy = r(0, S - w), r(0, S - h)
+        for t in range(t0, t1):
+            cx, cy = batch["com"][n, t, k].round().long().tolist()
+            x0, y0 = min(max(cx + dx - w // 2, 0), S - w), min(max(cy + dy - h // 2, 0), S - h)
+            rgb[n, t, y0:y0 + h, x0:x0 + w] = rgb[n, t, sy:sy + h, sx:sx + w].clone()
+            box_ids, box_flags = ids[n, t, y0:y0 + h, x0:x0 + w], flags[n, t, y0:y0 + h, x0:x0 + w]
+            was = box_ids > 0
+            box_flags[was] = (box_flags[was] | C.AMODAL) & ~(C.BODY | C.FWD | C.BWD | C.UV)
+            box_ids[was] = 0
+    return batch
 
 
 def photometric(x, strength=1.0, generator=None):

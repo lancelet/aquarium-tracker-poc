@@ -64,3 +64,24 @@ class CutWindow(unittest.TestCase):
         batch = collate_pairs([ds[0], ds[1]])
         self.assertEqual(tuple(batch["rgb"].shape), (4, 3, 128, 128, 3))
         self.assertEqual(tuple(batch["com"].shape), (4, 3, C.K_MAX, 2))
+
+
+class HiddenFish(unittest.TestCase):
+    def test_a_covered_fish_keeps_its_centre_and_outline(self):
+        from fishnet.data import SyntheticPairs, collate_pairs, hide_fish
+        from fishnet.losses import targets
+        import torch
+        with tempfile.TemporaryDirectory() as d:
+            toy_sequence(d, frames=12)
+            batch = collate_pairs([SyntheticPairs([Sequence(d)], frames=8, size=128, fixed=True)[0]])
+        before = {k: v.clone() for k, v in batch.items()}
+        g = torch.Generator().manual_seed(3)
+        hide_fish(batch, share=1.0, generator=g)
+        changed = (batch["ids"] != before["ids"])
+        self.assertTrue(changed.any())
+        self.assertTrue((batch["ids"][changed] == 0).all())
+        self.assertFalse(changed[:, :3].any())
+        self.assertTrue((batch["heat"] == before["heat"]).all())
+        a, b = targets(batch), targets(before)
+        self.assertTrue((a["amodal"] == b["amodal"]).all())
+        self.assertLess(int(a["fish"].sum()), int(b["fish"].sum()))

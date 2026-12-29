@@ -119,13 +119,17 @@ WEIGHTS = {"fish": 1.0, "dice": 1.0, "body": 0.5, "amodal": 0.5, "centre": 1.0, 
            "uv": 2.0, "attr": 0.5, "emb": 0.3}
 
 
+FINS = 3.0
+
+
 def losses(out, tgt):
     """out: the network's heads for N windows of T frames. Returns ({name: loss}, weighted total)."""
     out = {k: v.float() for k, v in out.items()}
     N, T, S = tgt["shape"]
     fish, keep, fish_h = tgt["fish"], ~tgt["ignore"], tgt["fish_h"]
     L = {}
-    L["fish"] = masked_mean(F.binary_cross_entropy_with_logits(out["fish"], fish.float(), reduction="none"), keep)
+    fins = fish & ~tgt["body"] & tgt["has_body"]              # thin and faint, and few pixels: counted FINS times over
+    L["fish"] = masked_mean(F.binary_cross_entropy_with_logits(out["fish"], fish.float(), reduction="none"), keep * (1 + (FINS - 1) * fins))
     L["dice"] = dice_loss(out["fish"], fish, keep.float())
     L["body"] = masked_mean(F.binary_cross_entropy_with_logits(out["body"], tgt["body"].float(), reduction="none"), fish & tgt["has_body"])
     L["amodal"] = F.binary_cross_entropy_with_logits(out["amodal"], tgt["amodal"].float())

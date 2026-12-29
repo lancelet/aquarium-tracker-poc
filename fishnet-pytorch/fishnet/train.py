@@ -21,7 +21,7 @@ from torch.utils.data import DataLoader
 
 from . import config as C
 from .common import Average, cosine, cycle, log_line, save, start_run
-from .data import RealCrops, SyntheticPairs, collate_pairs, load_sequences, photometric
+from .data import RealCrops, SyntheticPairs, collate_pairs, hide_fish, load_sequences, photometric
 from .losses import hide_cells, losses, picture_loss, targets
 from .model import FishNet, load_weights
 
@@ -58,6 +58,9 @@ def main():
     ap.add_argument("--every", type=int, default=1000)
     ap.add_argument("--augment", type=float, default=1.0)
     ap.add_argument("--attention", type=int, default=0, help="attention blocks at 1/32")
+    ap.add_argument("--hide", type=float, default=0.0, help="share of windows in which part of a fish is covered for a few frames")
+    ap.add_argument("--favour", default="", help="e.g. set5=4,set4=2: draw sequences whose names start so that many times as often")
+    ap.add_argument("--leave-out", default="", help="prefixes of sequence names not to train on")
     a = ap.parse_args()
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -66,6 +69,8 @@ def main():
     held = [n for n in a.val.split(",") if n]
     seqs = load_sequences(a.packed)
     train_seqs, val_seqs = [s for s in seqs if s.meta["name"] not in held], [s for s in seqs if s.meta["name"] in held]
+    train_seqs = [s for s in train_seqs if not any(s.meta["name"].startswith(p) for p in a.leave_out.split(",") if p)]
+    favour = {k: float(v) for k, v in (kv.split("=") for kv in a.favour.split(",") if kv)}
     assert len(val_seqs) == len(held), "a held-out sequence is not packed"
     print(f"training on {len(train_seqs)} sequences ({sum(s.frames for s in train_seqs)} frames, {sum(s.meta['has_flow'] for s in train_seqs)} with motion); "
           f"held out: {[s.meta['name'] for s in val_seqs]}", flush=True)
@@ -82,7 +87,7 @@ def main():
     optimiser = torch.optim.AdamW([{"params": enc, "scale": a.encoder_lr}, {"params": rest, "scale": 1.0}], a.lr, weight_decay=0.01)
     start_run(a.out, a, model)
 
-    loader = cycle(DataLoader(SyntheticPairs(train_seqs, a.frames, a.size), a.pairs, num_workers=a.workers, collate_fn=collate_pairs,
+    loader = cycle(DataLoader(SyntheticPairs(train_seqs, a.frames, a.size, favour=favour), a.pairs, num_workers=a.workers, collate_fn=collate_pairs,
                               drop_last=True, pin_memory=True, persistent_workers=a.workers > 0, prefetch_factor=4 if a.workers else None))
     real = cycle(DataLoader(RealCrops(a.real_pool, 384), a.picture_batch, num_workers=min(a.workers, 6), drop_last=True, pin_memory=True,
                             persistent_workers=a.workers > 0)) if a.real_pool else None
@@ -101,6 +106,8 @@ def main():
         for g in optimiser.param_groups:
             g["lr"] = a.lr * g["scale"] * cosine(step, a.steps, 1000)
         batch = to_device(next(loader), dev)
+        if a.hide:
+            hide_fish(batch, a.hide)
         x = frames_of(batch, a.augment)
         tgt = targets(batch)
         with torch.autocast(**amp):
