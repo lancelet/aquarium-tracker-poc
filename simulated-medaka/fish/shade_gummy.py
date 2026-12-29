@@ -68,8 +68,8 @@ LOOKS = {
     "tub": {"melanin": 0.04, "xanthin": 0.0, "leucin": 1.0, "window": 0.60, "body_light": 1.0, "fin_white": 0.60, "fin_hide": 0.3,
             "fin_solid": 0.15, "eye_blue": 0.9},
     # the same fish as compared with the footage on 2026-12-30: the middle of generate.CAST_SPREAD["tub2"]
-    "tub2": {"melanin": 0.10, "xanthin": 0.03, "leucin": 1.0, "window": 0.30, "body_light": 0.40, "fin_white": 0.75, "fin_hide": 0.55,
-             "fin_solid": 0.35, "eye_blue": 0.7},
+    "tub2": {"melanin": 0.25, "xanthin": 0.05, "leucin": 0.95, "window": 0.44, "body_light": 0.48, "fin_white": 0.55, "fin_hide": 0.44,
+             "fin_solid": 0.24, "eye_blue": 0.65},
     "albino": {"albino": 1.0, "xanthin": 0.9, "leucin": 0.4, "window": 0.40, "eye_blue": 0.6},
 }
 

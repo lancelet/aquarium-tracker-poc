@@ -189,11 +189,11 @@ CAST_SPREAD = {
                 tint=(-0.035, 0.035)),       # nor this: the coat a touch warmer (+: more red, less blue) or cooler
     # as compared with the footage fish by fish on 2026-12-30 (fishnet-results/compare): whiter and more solid, the
     # blue band from none to most of the back, side fins small and faint, the tail fin a plain pale fan; and wider
-    "tub2": dict(melanin=(0.0, 0.40), leucin=(0.90, 1.0), xanthin=(0.0, 0.10),
-                 window=(0.10, 0.50), body_light=(0.0, 0.75),
-                 fin_white=(0.50, 1.0), fin_hide=(0.30, 0.85), fin_solid=(0.15, 0.55),
-                 eye_blue=(0.3, 1.0), white=(0.95, 1.18), tint=(-0.02, 0.06),
-                 pectoral=(0.40, 0.90), caudal=(0.95, 1.40)),     # not shader settings: fin sizes against the asset's
+    "tub2": dict(melanin=(0.04, 0.50), leucin=(0.88, 1.0), xanthin=(0.0, 0.10),
+                 window=(0.25, 0.62), body_light=(0.10, 0.85),
+                 fin_white=(0.30, 0.80), fin_hide=(0.25, 0.62), fin_solid=(0.12, 0.36),
+                 eye_blue=(0.3, 1.0), white=(0.92, 1.08), tint=(-0.02, 0.06),
+                 pectoral=(0.50, 0.95), caudal=(0.95, 1.35)),     # not shader settings: fin sizes against the asset's
 }
 NOT_SHADER = ("white", "tint", "pectoral", "caudal")
 CAST_SIZE = 60
