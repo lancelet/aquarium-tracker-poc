@@ -59,3 +59,26 @@ class Network(unittest.TestCase):
         self.assertTrue(all(k.startswith("heads.") for k in missing))
         self.assertTrue(torch.equal(a.encoder.stages[0][0][0].weight, b.encoder.stages[0][0][0].weight))
         self.assertFalse(torch.equal(a.heads[0][0].weight, b.heads[0][0].weight))
+
+
+class WholePictureAttention(unittest.TestCase):
+    def test_starts_as_the_identity_and_fits_any_size(self):
+        torch.manual_seed(0)
+        plain, with_attention = FishNet(**SMALL), FishNet(**SMALL, attention=2)
+        with_attention.load_state_dict(plain.state_dict(), strict=False)
+        for shape in ((1, 3, 64, 64), (1, 3, 96, 160)):
+            x = torch.randn(shape)
+            a, _ = plain.eval()(x)
+            b, _ = with_attention.eval()(x)
+            self.assertTrue(torch.allclose(a["fish"], b["fish"], atol=1e-5))
+
+    def test_cells_far_apart_affect_each_other(self):
+        torch.manual_seed(0)
+        from fishnet.model import Attention
+        block = Attention(48)
+        for p in block.parameters():
+            p.data.add_(0.1 * torch.randn_like(p))
+        x = torch.randn(1, 48, 6, 10)
+        y = x.clone()
+        y[:, :, 0, 0] += 1.0
+        self.assertGreater(float((block(x) - block(y))[:, :, 5, 9].abs().max()), 1e-5)

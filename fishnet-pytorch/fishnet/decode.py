@@ -1,8 +1,12 @@
 """From the network's per-pixel outputs for one frame to a list of fish.
 
 A fish is a peak of the centre map. Every fish pixel votes for a centre (its offset output added to the position the
-output is for) and joins the nearest peak within `radius` pixels of its vote; a fish's other numbers are means over
-its pixels. The half-size outputs are read at each pixel's 2x2 cell.
+output is for) and joins the nearest peak within reach of its vote; a fish's other numbers are means over its
+pixels. The half-size outputs are read at each pixel's 2x2 cell.
+
+Distances scale with the fish. Each peak has a length, read from the key points at the peak. A weaker peak within
+`apart` lengths of a stronger one is the same fish and is dropped (a large fish can raise several bumps), and a
+pixel joins a peak if its vote lands within `reach` lengths of it, at least `radius` pixels.
 """
 import torch
 import torch.nn.functional as F
@@ -11,7 +15,7 @@ from . import config as C
 
 
 @torch.no_grad()
-def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30):
+def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2):
     """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
     (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
@@ -19,9 +23,23 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
     dev = heat.device
     top = F.max_pool2d(heat[None, None], window, 1, window // 2)[0, 0]
     ys, xs = ((top == heat) & (heat > centre_at)).nonzero(as_tuple=True)
-    order = heat[ys, xs].argsort(descending=True)[:most]
+    order = heat[ys, xs].argsort(descending=True)[:4 * most]
     peak = torch.stack([xs[order], ys[order]], 1).float()
     score = heat[ys[order], xs[order]]
+    if len(peak):
+        k = out["kpt"][0][:, ys[order] // 2, xs[order] // 2].float().t().view(-1, len(C.KEYPOINTS), 2) * C.OFFSET_SCALE
+        length = body_length(k)
+        if apart:
+            d = torch.cdist(peak, peak)
+            kept = []
+            for i in range(len(peak)):                       # strongest first
+                if all(d[i, j] > apart * max(float(length[j]), float(length[i])) for j in kept):
+                    kept.append(i)
+            kept = torch.tensor(kept[:most], device=dev)
+            peak, score, length = peak[kept], score[kept], length[kept]
+        else:
+            peak, score, length = peak[:most], score[:most], length[:most]
+        limit = (reach * length).clamp(min=radius)
     n = len(peak)
     label = torch.zeros(H, W, dtype=torch.long, device=dev)
     py, px = (out["fish"][0, 0] > torch.logit(torch.tensor(fish_at)).item()).nonzero(as_tuple=True)
@@ -34,8 +52,8 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
     hy, hx = py // 2, px // 2
     cell = torch.stack([hx * 2, hy * 2], 1).float()            # the pixel each half-size value is for
     vote = cell + out["offset"][0][:, hy, hx].float().t() * C.OFFSET_SCALE
-    dist, near = torch.cdist(vote, peak).min(1)
-    joined = dist <= radius
+    dist, near = (torch.cdist(vote, peak) / limit[None]).min(1)
+    joined = dist <= 1.0
     idx = near[joined]
     count = torch.bincount(idx, minlength=n).float()
 

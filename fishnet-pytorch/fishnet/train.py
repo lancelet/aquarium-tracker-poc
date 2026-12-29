@@ -57,6 +57,7 @@ def main():
     ap.add_argument("--workers", type=int, default=24)
     ap.add_argument("--every", type=int, default=1000)
     ap.add_argument("--augment", type=float, default=1.0)
+    ap.add_argument("--attention", type=int, default=0, help="attention blocks at 1/32")
     a = ap.parse_args()
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -69,10 +70,12 @@ def main():
     print(f"training on {len(train_seqs)} sequences ({sum(s.frames for s in train_seqs)} frames, {sum(s.meta['has_flow'] for s in train_seqs)} with motion); "
           f"held out: {[s.meta['name'] for s in val_seqs]}", flush=True)
 
-    model = FishNet().to(dev).to(memory_format=torch.channels_last)
+    model = FishNet(attention=a.attention).to(dev).to(memory_format=torch.channels_last)
     if a.init:
         missing = load_weights(model, a.init, a.init_which)
         print(f"started from {a.init} ({a.init_which}); not loaded: {sorted({m.split('.')[0] for m in missing})}", flush=True)
+
+    arch = {"attention": a.attention}
     average = Average(model)
     enc = [p for n, p in model.named_parameters() if n.startswith("encoder.")]
     rest = [p for n, p in model.named_parameters() if not n.startswith("encoder.")]
@@ -142,8 +145,8 @@ def main():
                         for k, v in list(parts.items()) + [("total", total)]:
                             vs[k] = vs.get(k, 0.0) + float(v) / len(val)
                 log_line(a.out, {"step": step, **{"val_" + k: v for k, v in vs.items()}})
-            save(last, model, average, optimiser, step)
-    save(os.path.join(a.out, "model.pt"), model, average, optimiser, step, {"kind": "train", "held_out": held})
+            save(last, model, average, optimiser, step, {"arch": arch})
+    save(os.path.join(a.out, "model.pt"), model, average, optimiser, step, {"kind": "train", "held_out": held, "arch": arch})
     print("done", flush=True)
 
 

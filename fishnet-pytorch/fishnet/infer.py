@@ -10,9 +10,11 @@ from .tracker import Tracker, stitch
 
 
 class Runner:
-    def __init__(self, checkpoint, device=None):
+    def __init__(self, checkpoint, device=None, restart=0):
         self.dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        self.model = FishNet().to(self.dev).to(memory_format=torch.channels_last).eval()
+        self.restart = restart                               # forget the recurrent state every so many frames (0: never)
+        arch = torch.load(checkpoint, map_location="cpu", weights_only=False).get("arch", {})
+        self.model = FishNet(**arch).to(self.dev).to(memory_format=torch.channels_last).eval()
         missing = load_weights(self.model, checkpoint, "all")
         assert not missing, f"checkpoint lacks {missing[:3]}"
 
@@ -22,6 +24,8 @@ class Runner:
         ((T, H, W, 3) uint8, RGB)."""
         state = None
         for t in range(len(frames)):
+            if self.restart and t % self.restart == 0:
+                state = None
             x = torch.from_numpy(np.ascontiguousarray(frames[t])).to(self.dev).permute(2, 0, 1)[None]
             H, W = x.shape[2:]
             x = F.pad(normalise(x), (0, -W % 32, 0, -H % 32), mode="replicate").contiguous(memory_format=torch.channels_last)

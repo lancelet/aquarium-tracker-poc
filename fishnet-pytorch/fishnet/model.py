@@ -4,6 +4,7 @@ Built only from convolution, group normalisation, SiLU, nearest-neighbour upsamp
 convolutional GRU, so that it can be written again in TorchLean, which has no bilinear upsampling.
 
     encoder      five stages, at 1/2 .. 1/32 of the picture; sees one frame at a time
+    attention    optionally, blocks at 1/32 in which every cell looks at every other cell of the frame
     memory       a GRU on the 1/32 features
     decoder      four steps back up to 1/2, each joined with the encoder's features of that size; the steps at
                  1/16, 1/8 and 1/4 pass half their channels through a GRU
@@ -80,6 +81,33 @@ class Encoder(nn.Module):
         return feats
 
 
+class Attention(nn.Module):
+    """Every cell of the map attends to every other. Where two cells are relative to each other enters as a bias on
+    their attention, a small network of their offset on a log scale, so it holds at any picture size. Starts as the
+    identity (its last layers are zero), so weights trained without it still work with it added."""
+
+    def __init__(self, c, heads=4):
+        super().__init__()
+        self.heads = heads
+        self.norm1, self.norm2 = nn.GroupNorm(groups(c), c), nn.GroupNorm(groups(c), c)
+        self.qkv, self.proj = nn.Conv2d(c, 3 * c, 1), nn.Conv2d(c, c, 1)
+        self.where = nn.Sequential(nn.Linear(2, 64), nn.SiLU(), nn.Linear(64, heads))
+        self.mlp = nn.Sequential(nn.Conv2d(c, 2 * c, 1), nn.SiLU(), nn.Conv2d(2 * c, c, 1))
+        for last in (self.proj, self.mlp[2]):
+            nn.init.zeros_(last.weight), nn.init.zeros_(last.bias)
+
+    def forward(self, x):
+        B, c, H, W = x.shape
+        q, k, v = self.qkv(self.norm1(x)).view(B, 3, self.heads, c // self.heads, H * W).transpose(3, 4).unbind(1)
+        ys, xs = torch.meshgrid(torch.arange(H, device=x.device), torch.arange(W, device=x.device), indexing="ij")
+        pos = torch.stack([xs, ys], -1).view(-1, 2).float()
+        rel = pos[:, None] - pos[None]
+        bias = self.where(torch.sign(rel) * torch.log1p(rel.abs())).permute(2, 0, 1)
+        a = F.scaled_dot_product_attention(q.float(), k.float(), v.float(), attn_mask=bias[None].float())
+        x = x + self.proj(a.transpose(2, 3).reshape(B, c, H, W).to(x.dtype))
+        return x + self.mlp(self.norm2(x))
+
+
 class Up(nn.Module):
     def __init__(self, c_in, c_skip, c_out, recurrent):
         super().__init__()
@@ -98,10 +126,11 @@ class Up(nn.Module):
 
 
 class FishNet(nn.Module):
-    def __init__(self, widths=(32, 64, 128, 256, 384), depths=(1, 2, 3, 4, 3), top=64):
+    def __init__(self, widths=(32, 64, 128, 256, 384), depths=(1, 2, 3, 4, 3), top=64, attention=0):
         super().__init__()
         w = widths
         self.encoder = Encoder(w, depths)
+        self.attention = nn.Sequential(*[Attention(w[4]) for _ in range(attention)])
         self.memory = ConvGRU(w[4])
         self.up4 = Up(w[4], w[3], w[3], True)
         self.up3 = Up(w[3], w[2], w[2], True)
@@ -119,7 +148,7 @@ class FishNet(nn.Module):
     def features(self, x, state, frames):
         state = state or [None] * 4
         f = self.encoder(x)
-        m, s0 = self.memory(f[4], state[0], frames)
+        m, s0 = self.memory(self.attention(f[4]), state[0], frames)
         x, s1 = self.up4(m, f[3], state[1], frames)
         x, s2 = self.up3(x, f[2], state[2], frames)
         x, s3 = self.up2(x, f[1], state[3], frames)

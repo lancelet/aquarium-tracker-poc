@@ -72,7 +72,7 @@ def warp(src, A, b, size, nearest):
 
 
 def centre_sigma(size_px):
-    return float(np.clip(0.04 * size_px, 2.5, 7.0))
+    return float(np.clip(0.045 * size_px, 2.5, 16.0))
 
 
 def asked_for(tab, t, k):
@@ -133,8 +133,9 @@ def cut_window(seq, t0, frames, centre, scale, angle, mirror, size):
 
 
 class SyntheticPairs(Dataset):
-    def __init__(self, sequences, frames=8, size=512, length=10000, fixed=False, scale=(0.75, 1.33), flow_weight=2.0, gap=24):
+    def __init__(self, sequences, frames=8, size=512, length=10000, fixed=False, scale=(0.6, 1.5), flow_weight=2.0, gap=24, hard=3.0):
         self.seqs, self.frames, self.size, self.length, self.fixed, self.scale, self.gap = sequences, frames, size, length, fixed, scale, gap
+        self.hard = hard                                     # how many times more often a crop is aimed at a hard fish
         w = np.array([max(s.frames - frames + 1, 0) * (flow_weight if s.meta["has_flow"] else 1.0) for s in sequences], np.float64)
         self.weights = w / w.sum()
 
@@ -149,7 +150,10 @@ class SyntheticPairs(Dataset):
         tab = seq.tab
         if track is None and rng.random() < 0.85:
             ks = [k for k in range(seq.fish) if tab["present"][t, k] and tab["com_vis"][t, k] != C.COM_OUT]
-            track = int(rng.choice(ks)) if ks else None
+            if ks:                                           # the hard ones more often: partly hidden fish, and very large ones
+                occ, size = tab["occlusion"][t, ks], tab["size"][t, ks]
+                w = 1.0 + self.hard * ((occ > 0.15) & (occ <= 0.85)) + 0.5 * self.hard * (size > 300)
+                track = int(rng.choice(ks, p=w / w.sum()))
         if track is not None:
             c = tab["com"][t, track] + rng.uniform(-0.3, 0.3, 2) * self.size / scale
         else:
@@ -230,21 +234,21 @@ def photometric(x, strength=1.0, generator=None):
     x: (windows, frames, 3, H, W) in 0..1. One draw per window, so a clip stays consistent; the noise is per frame."""
     n, dev = x.shape[0], x.device
     r = lambda *shape: torch.randn(*shape, device=dev, generator=generator) * strength
-    x = x * torch.exp(0.12 * r(n, 1, 1, 1, 1) + 0.06 * r(n, 1, 3, 1, 1))
+    x = x * torch.exp(0.18 * r(n, 1, 1, 1, 1) + 0.06 * r(n, 1, 3, 1, 1))
     mean = x.mean(dim=(1, 2, 3, 4), keepdim=True)
     x = (x - mean) * torch.exp(0.12 * r(n, 1, 1, 1, 1)) + mean
     grey = x.mean(dim=2, keepdim=True)
     x = grey + (x - grey) * torch.exp(0.15 * r(n, 1, 1, 1, 1))
     x = x.clamp(1e-4, 1) ** torch.exp(0.12 * r(n, 1, 1, 1, 1))
-    blur = torch.rand(n, device=dev, generator=generator) < 0.3 * strength
+    blur = torch.rand(n, device=dev, generator=generator) < 0.4 * strength
     if blur.any():
-        sigma = 0.4 + 0.8 * torch.rand(1, device=dev, generator=generator).item()
-        k = torch.exp(-torch.arange(-3, 4, device=dev, dtype=x.dtype) ** 2 / (2 * sigma ** 2))
+        sigma = 0.4 + 1.8 * torch.rand(1, device=dev, generator=generator).item() ** 2
+        k = torch.exp(-torch.arange(-6, 7, device=dev, dtype=x.dtype) ** 2 / (2 * sigma ** 2))
         k = (k / k.sum())
         y = x[blur].flatten(0, 1)
         c = y.shape[1]
-        y = torch.nn.functional.conv2d(torch.nn.functional.pad(y, (3, 3, 0, 0), mode="replicate"), k.view(1, 1, 1, 7).repeat(c, 1, 1, 1), groups=c)
-        y = torch.nn.functional.conv2d(torch.nn.functional.pad(y, (0, 0, 3, 3), mode="replicate"), k.view(1, 1, 7, 1).repeat(c, 1, 1, 1), groups=c)
+        y = torch.nn.functional.conv2d(torch.nn.functional.pad(y, (6, 6, 0, 0), mode="replicate"), k.view(1, 1, 1, 13).repeat(c, 1, 1, 1), groups=c)
+        y = torch.nn.functional.conv2d(torch.nn.functional.pad(y, (0, 0, 6, 6), mode="replicate"), k.view(1, 1, 13, 1).repeat(c, 1, 1, 1), groups=c)
         x = x.clone()
         x[blur] = y.unflatten(0, (-1, x.shape[1]))
     noise = 0.02 * strength * torch.rand(n, 1, 1, 1, 1, device=dev, generator=generator)
