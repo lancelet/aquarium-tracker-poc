@@ -365,6 +365,8 @@ def rocks(coll, P, rng):
         v, f = _lump(rng, 4, size, rng.uniform(0.5, 0.8), 0.42, len(placed))
         shade = rng.uniform(0.7, 1.35) * np.array([rng.uniform(0.9, 1.15), 1.0, rng.uniform(0.6, 1.3)])
         parts.append((v + np.array([px + x, py + y, z0 + size * 0.35]), f, shade))
+    if not parts:
+        return None
     v, f, c = _join(parts)
     ob = _mesh_object(coll, "synth_rocks", v, f, colours=c)
     ob.data.materials.append(_material("synth_rocks", P["rock_colour"], rough=0.95, tint=1.0, noise_scale=260.0,

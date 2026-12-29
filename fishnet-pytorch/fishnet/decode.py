@@ -5,7 +5,8 @@ output is for) and joins the nearest peak within reach of its vote; a fish's oth
 pixels. The half-size outputs are read at each pixel's 2x2 cell.
 
 Distances scale with the fish. Each peak has a length, read from the key points at the peak. A weaker peak within
-`apart` lengths of a stronger one is the same fish and is dropped (a large fish can raise several bumps), and a
+`apart` lengths of a stronger one is the same fish and is dropped (a large fish can raise several bumps; with
+merge="vote", only if the weaker peak's own vote lands nearer the stronger peak than itself), and a
 pixel joins a peak if its vote lands within `reach` lengths of it, at least `radius` pixels.
 """
 import torch
@@ -15,7 +16,7 @@ from . import config as C
 
 
 @torch.no_grad()
-def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2):
+def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="near"):
     """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
     (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
@@ -31,9 +32,14 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
         length = body_length(k)
         if apart:
             d = torch.cdist(peak, peak)
+            own = peak + out["offset"][0][:, ys[order] // 2, xs[order] // 2].float().t() * C.OFFSET_SCALE
+            to = torch.cdist(own, peak)                      # from where each peak's own vote lands to every peak
             kept = []
             for i in range(len(peak)):                       # strongest first
-                if all(d[i, j] > apart * max(float(length[j]), float(length[i])) for j in kept):
+                same = [j for j in kept if d[i, j] <= apart * max(float(length[j]), float(length[i]))]
+                if merge == "vote":
+                    same = [j for j in same if to[i, j] < to[i, i]]
+                if not same:
                     kept.append(i)
             kept = torch.tensor(kept[:most], device=dev)
             peak, score, length = peak[kept], score[kept], length[kept]
