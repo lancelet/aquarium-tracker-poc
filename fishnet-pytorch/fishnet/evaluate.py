@@ -3,9 +3,9 @@
 
     python -m fishnet.evaluate --model RUN/model.pt --packed /data/fishnet/packed --seqs set3-0309,set3-0312 --out RUN/eval
 
-Writes OUT/metrics.json: per sequence and over all of them, finding fish, masks, key points, motion, length and sex
-(fishnet.metrics.Frames) and following them (fishnet.metrics.tracking), the latter with and without joining broken
-tracks. --oracle scores the labels themselves put through the same decoding and tracker, which is the ceiling.
+Writes OUT/metrics.json: per sequence, finding fish, masks, key points, motion, length and sex (fishnet.metrics.Frames)
+and following them (fishnet.metrics.tracking), the latter with and without joining broken tracks. --oracle scores the
+labels themselves put through the same decoding and tracker, which is the ceiling, into OUT/oracle.json.
 """
 import argparse
 import json
@@ -22,20 +22,24 @@ from .infer import Runner, drop_short, follow
 from .metrics import Frames, reach_of, tracking, truth_of
 
 
-def oracle_outputs(seq, t, dev):
-    """The labels of frame t written as the network's outputs would be, to test everything downstream of the network."""
+def as_outputs(tg):
+    """Targets (fishnet.losses.targets) written as the network's outputs would be if it were exactly right."""
+    big = 20.0
+    sign = lambda m: (m.float() * 2 - 1) * big
+    return {"fish": sign(tg["fish"]), "body": sign(tg["body"]), "amodal": sign(tg["amodal"]), "centre": torch.logit(tg["heat"].clamp(1e-4, 1 - 1e-4)),
+            "offset": tg["offset"], "flow": tg["flow"], "kpt": tg["kpt"], "uv": torch.logit(tg["uv"].clamp(1e-4, 1 - 1e-4)),
+            "attr": torch.cat([tg["attr"][:, :1], sign(tg["attr"][:, 1:2] > 0.5), tg["attr"][:, 2:]], 1),
+            "emb": torch.nn.functional.one_hot(tg["ids_h"] % 16, 16).permute(0, 3, 1, 2).float()}
+
+
+def label_outputs(seq, t, dev):
+    """The labels of frame t as the network's outputs, to test everything downstream of the network."""
     from .data import cut_window
     from .losses import targets
     H, W = seq.height, seq.width
     S = max(H, W) + (-max(H, W)) % 64
     win = cut_window(seq, t, 1, ((S - 1) / 2, (S - 1) / 2), 1.0, 0.0, False, S)
-    tg = targets({k: torch.from_numpy(v)[None].to(dev) for k, v in win.items()})
-    big = 20.0
-    sign = lambda m: (m.float() * 2 - 1) * big
-    out = {"fish": sign(tg["fish"]), "body": sign(tg["body"]), "amodal": sign(tg["amodal"]), "centre": torch.logit(tg["heat"].clamp(1e-4, 1 - 1e-4)),
-           "offset": tg["offset"], "flow": tg["flow"], "kpt": tg["kpt"], "uv": torch.logit(tg["uv"].clamp(1e-4, 1 - 1e-4)),
-           "attr": torch.cat([tg["attr"][:, :1], sign(tg["attr"][:, 1:2] > 0.5), tg["attr"][:, 2:]], 1),
-           "emb": torch.nn.functional.one_hot(tg["ids_h"] % 16, 16).permute(0, 3, 1, 2).float()}
+    out = as_outputs(targets({k: torch.from_numpy(v)[None].to(dev) for k, v in win.items()}))
     return {k: v[..., :H, :W] if k in C.FULL else v[..., :(H + 1) // 2, :(W + 1) // 2] for k, v in out.items()}
 
 
@@ -49,7 +53,7 @@ def score_sequence(seq, outputs, dev, min_frames=5):
         ids = torch.from_numpy(np.ascontiguousarray(arr["ids"][t])).to(dev)
         flags = torch.from_numpy(np.ascontiguousarray(arr["flags"][t])).to(dev)
         flow = torch.from_numpy(np.ascontiguousarray(arr["flow"][t]).astype(np.float32)).to(dev) if "flow" in arr else None
-        frames.add(fish, label, out, truth, ids, flags, flow, tab["com"][t + 1, :K] if t + 1 < T else None)
+        frames.add(fish, label, out, truth, ids, flags, flow, tab["com"][t + 1, :K] if t + 1 < T else None, tab["com"][t - 1, :K] if t else None)
         per_frame.append(fish)
         truths.append([(k, float(truth["com"][k, 0]), float(truth["com"][k, 1]), float(reach_of(truth["size"][k])), bool(truth["wanted"][k]))
                        for k in range(K) if truth["present"][k] and tab["com_vis"][t, k] != C.COM_OUT])
@@ -79,11 +83,11 @@ def main():
         seq = Sequence(os.path.join(a.packed, name))
         if a.frames:
             seq.frames = min(seq.frames, a.frames)
-        outputs = ((t, oracle_outputs(seq, t, dev)) for t in range(seq.frames)) if a.oracle else runner.outputs(seq.arrays["rgb"][:seq.frames])
+        outputs = ((t, label_outputs(seq, t, dev)) for t in range(seq.frames)) if a.oracle else runner.outputs(seq.arrays["rgb"][:seq.frames])
         results[name] = score_sequence(seq, outputs, dev)
         r = results[name]
         print(f"{name}: f1 {r['f1']:.3f} (p {r['precision']:.3f} r {r['recall']:.3f}) mask IoU {r['mask_iou_of_found_mean']:.3f} PQ {r['panoptic_quality']:.3f} "
-              f"flow {r['flow_error_px_forward']:.2f} px, MOTA {r['tracking']['mota']:.3f} IDF1 {r['tracking']['idf1']:.3f} switches {r['tracking']['identity_switches']}", flush=True)
+              f"motion {r['motion_from_last_frame_error_px']:.2f} px, MOTA {r['tracking']['mota']:.3f} IDF1 {r['tracking']['idf1']:.3f} switches {r['tracking']['identity_switches']}", flush=True)
     with open(os.path.join(a.out, "oracle.json" if a.oracle else "metrics.json"), "w") as fh:
         json.dump({"model": a.model, "commit": os.environ.get("GIT_COMMIT", "unknown"), "sequences": results}, fh, indent=1)
 

@@ -133,7 +133,8 @@ def losses(out, tgt):
     L["offset"] = masked_mean((out["offset"] - tgt["offset"]).abs(), fish_h)
     L["kpt"] = masked_mean((out["kpt"] - tgt["kpt"]).abs(), fish_h & tgt["kpt_ok_h"])
     err = (out["flow"] - tgt["flow"]).abs()
-    L["flow"] = 0.5 * (masked_mean(err[:, :2], tgt["fwd_h"]) + masked_mean(err[:, 2:], tgt["bwd_h"]))
+    later = (torch.arange(N * T, device=err.device) % T > 0).view(-1, 1, 1, 1)       # a window's first frame has no past to measure from
+    L["flow"] = 0.5 * (masked_mean(err[:, :2], tgt["fwd_h"]) + masked_mean(err[:, 2:], tgt["bwd_h"] & later))
     L["uv"] = masked_mean((torch.sigmoid(out["uv"]) - tgt["uv"]).abs(), tgt["uv_ok_h"])
     a, ta = out["attr"], tgt["attr"]
     L["attr"] = (masked_mean((a[:, [0, 2, 3, 4]] - ta[:, [0, 2, 3, 4]]).abs(), fish_h)

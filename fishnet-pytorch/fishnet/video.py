@@ -5,7 +5,7 @@
     python -m fishnet.video --model RUN/model.pt --packed /data/fishnet/packed/set3-0312 --out RUN/set3-0312.mp4
 
 Each fish: its mask tinted in its track's colour, its centre with the track number, key points joined head to tail,
-an arrow for its motion (six frames' worth) and a trail of where its centre has been.
+an arrow for its motion since the last frame (times six) and a trail of where its centre has been.
 """
 import argparse
 import colorsys
@@ -45,7 +45,7 @@ def draw(frame, label, fish, ids, trails):
         kp = fish["kpt"][j].numpy()
         for a, b in C.SKELETON:
             cv2.line(out, tuple(int(round(v)) for v in kp[a]), tuple(int(round(v)) for v in kp[b]), (255, 255, 255), 1, cv2.LINE_AA)
-        fx, fy = (fish["fwd"][j] * 6).tolist()
+        fx, fy = (fish["bwd"][j] * -6).tolist()
         cv2.arrowedLine(out, (int(round(x)), int(round(y))), (int(round(x + fx)), int(round(y + fy))), (255, 255, 255), 2, cv2.LINE_AA, tipLength=0.3)
         trail = trails.setdefault(int(tid), [])
         trail.append((int(round(x)), int(round(y))))

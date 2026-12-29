@@ -4,6 +4,9 @@ A fish is `wanted` if the network is asked to find it (fishnet.data.asked_for): 
 and not nearly all hidden. Other fish with seen pixels are `spare`: finding one is not an error and missing one is
 not either. A found fish matches a true one when its centre is within `reach` of the true centre of mass, a
 quarter of the fish's size (the diagonal of its full outline's box), at least 8 pixels.
+
+Motion has two parts. `from last frame` is where each pixel was one frame ago, which the network can see, having
+watched that frame. `to next frame` is where it will be, which is a forecast from the motion so far.
 """
 import numpy as np
 import torch
@@ -39,13 +42,15 @@ class Frames:
 
     def __init__(self):
         self.n = dict(tp=0, fp=0, fn=0, inter=0, union=0, pq_tp=0, pq_fp=0, pq_fn=0)
-        self.iou, self.pq_iou, self.err, self.kpt, self.kpt_px, self.len_err, self.sex_ok, self.com_step = [], [], [], [], [], [], [], []
-        self.flow = dict(fwd=[0.0, 0], bwd=[0.0, 0], fwd_moving=[0.0, 0], zero=[0.0, 0])
+        self.iou, self.pq_iou, self.err, self.kpt, self.kpt_px, self.len_err, self.sex_ok = [], [], [], [], [], [], []
+        self.step_next, self.step_last, self.per_frame = [], [], []
+        self.flow = dict(fwd=[0.0, 0], bwd=[0.0, 0], fwd_moving=[0.0, 0], bwd_moving=[0.0, 0], zero=[0.0, 0])
 
     @torch.no_grad()
-    def add(self, fish, label, out, truth, ids, flags, flow=None, next_com=None):
+    def add(self, fish, label, out, truth, ids, flags, flow=None, next_com=None, last_com=None):
         """fish, label: from decode. out: the network's outputs for the frame. truth: truth_of(). ids, flags (H, W) and
-        flow (H, W, 4) or None: the packed ground truth as tensors on the device. next_com: the true centres one frame on."""
+        flow (H, W, 4) or None: the packed ground truth as tensors on the device. next_com, last_com: the true centres
+        one frame on and one frame back."""
         K = len(truth["present"])
         xy = fish["xy"].numpy()
         w = np.nonzero(truth["wanted"])[0]
@@ -66,6 +71,7 @@ class Frames:
         self.n["tp"] += len(pairs)
         self.n["fp"] += len(xy) - len(pairs) - spare
         self.n["fn"] += len(w) - len(pairs)
+        self.per_frame.append((len(pairs), len(xy) - len(pairs) - spare, len(w) - len(pairs)))
 
         keep = (flags & C.IGNORE) == 0
         pf, tf = (label > 0) & keep, (ids > 0) & keep
@@ -88,9 +94,10 @@ class Frames:
             self.kpt_px += [float(v) for v in e[seen]]
             self.len_err.append(abs(float(np.exp(fish["attr"][i, 0])) * C.LENGTH_REF_MM - float(truth["length_mm"][k])))
             self.sex_ok.append(float((fish["attr"][i, 1] > 0) == bool(truth["sex"][k])))
-            if next_com is not None:
-                self.com_step.append((float(np.linalg.norm(fish["fwd"][i].numpy() - (next_com[k] - truth["com"][k]))),
-                                      float(np.linalg.norm(next_com[k] - truth["com"][k]))))
+            for other, mine, store in ((next_com, fish["fwd"], self.step_next), (last_com, fish["bwd"], self.step_last)):
+                if other is not None:
+                    step = other[k] - truth["com"][k]
+                    store.append((float(np.linalg.norm(mine[i].numpy() - step)), float(np.linalg.norm(step))))
         # panoptic quality over the fish: masks paired at IoU > 0.5
         wanted_cols = [k + 1 for k in w]
         used = set()
@@ -111,15 +118,11 @@ class Frames:
                 m = (flags & bit) != 0
                 if m.any():
                     e = (pred[..., sl][m] - flow[..., sl][m]).norm(dim=1)
-                    self.flow[name][0] += float(e.sum())
-                    self.flow[name][1] += int(m.sum())
-                    if name == "fwd":
-                        speed = flow[..., sl][m].norm(dim=1)
-                        self.flow["zero"][0] += float(speed.sum())
-                        self.flow["zero"][1] += int(m.sum())
-                        mv = speed > 2
-                        self.flow["fwd_moving"][0] += float(e[mv].sum())
-                        self.flow["fwd_moving"][1] += int(mv.sum())
+                    speed = flow[..., sl][m].norm(dim=1)
+                    mv = speed > 2
+                    for key, total, count in ((name, e.sum(), m.sum()), (name + "_moving", e[mv].sum(), mv.sum())) + ((("zero", speed.sum(), m.sum()),) if name == "bwd" else ()):
+                        self.flow[key][0] += float(total)
+                        self.flow[key][1] += int(count)
 
     def summary(self):
         n = self.n
@@ -127,10 +130,14 @@ class Frames:
         p, r = ratio(n["tp"], n["tp"] + n["fp"]), ratio(n["tp"], n["tp"] + n["fn"])
         kp = np.array([e for _, e in self.kpt]) if self.kpt else np.zeros(0)
         which = np.array([q for q, _ in self.kpt]) if self.kpt else np.zeros(0, int)
-        step = np.array(self.com_step) if self.com_step else np.zeros((0, 2))
+        nxt, lst = (np.array(s) if s else np.zeros((0, 2)) for s in (self.step_next, self.step_last))
         mean = lambda a: float(np.mean(a)) if len(a) else float("nan")
+        thirds = []
+        for part in np.array_split(np.array(self.per_frame).reshape(-1, 3), 3):
+            tp, fp, fn = part.sum(0) if len(part) else (0, 0, 0)
+            thirds.append(ratio(2 * tp, 2 * tp + fp + fn))
         return {
-            "fish_wanted": n["tp"] + n["fn"], "precision": p, "recall": r, "f1": ratio(2 * p * r, p + r),
+            "fish_wanted": n["tp"] + n["fn"], "precision": p, "recall": r, "f1": ratio(2 * p * r, p + r), "f1_by_third_of_the_frames": thirds,
             "centre_error_px_median": float(np.median(self.err)) if self.err else float("nan"), "centre_error_px_mean": mean(self.err),
             "fish_pixels_iou": ratio(n["inter"], n["union"]),
             "mask_iou_of_found_mean": mean(self.iou), "mask_iou_over_0.5": mean(np.array(self.iou) > 0.5), "mask_iou_over_0.75": mean(np.array(self.iou) > 0.75),
@@ -139,9 +146,10 @@ class Frames:
             "keypoints_within_0.1_size": mean(kp < 0.1), "keypoints_within_0.05_size": mean(kp < 0.05),
             "keypoints_within_0.1_size_each": {C.KEYPOINTS[q]: mean(kp[which == q] < 0.1) for q in range(len(C.KEYPOINTS))},
             "length_error_mm_mean": mean(self.len_err), "sex_accuracy": mean(self.sex_ok),
-            "flow_error_px_forward": ratio(*self.flow["fwd"]), "flow_error_px_backward": ratio(*self.flow["bwd"]),
-            "flow_error_px_forward_where_moving": ratio(*self.flow["fwd_moving"]), "flow_error_px_if_predicting_none": ratio(*self.flow["zero"]),
-            "centre_step_error_px_mean": mean(step[:, 0]), "centre_step_px_mean": mean(step[:, 1]),
+            "motion_from_last_frame_error_px": ratio(*self.flow["bwd"]), "motion_from_last_frame_error_px_where_moving": ratio(*self.flow["bwd_moving"]),
+            "motion_to_next_frame_error_px": ratio(*self.flow["fwd"]), "motion_to_next_frame_error_px_where_moving": ratio(*self.flow["fwd_moving"]),
+            "motion_error_px_if_predicting_none": ratio(*self.flow["zero"]),
+            "centre_step_from_last_frame_error_px": mean(lst[:, 0]), "centre_step_to_next_frame_error_px": mean(nxt[:, 0]), "centre_step_px": mean(lst[:, 1]),
         }
 
 

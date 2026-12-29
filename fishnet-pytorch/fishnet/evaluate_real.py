@@ -7,9 +7,9 @@ For each clip, OUT/<clip>.json holds every fish found in every frame (track, cen
 and OUT/summary.json these numbers. None of them is accuracy; they are consistency, and comparison with a baseline.
   fish per frame               the tub's population does not change within a clip, so this should be steady
   tracks                       how many, how long, and how many start or stop away from the picture's edge
-  motion                       for the pixels of found fish: how well the next frame, pulled back along the predicted
-                               motion, matches this one, against not moving it at all and against a classical optical
-                               flow (OpenCV's DIS)
+  motion                       for the pixels of found fish: how well the last frame, read where the predicted motion
+                               says each pixel was, matches this one; against not moving it at all, and against a
+                               classical optical flow (OpenCV's DIS) between the same two frames
   classical detector           the background-difference blobs of simulated-medaka/real: how many of its blobs we
                                also find, and how many of ours it has. It is known to be poor; it is a comparison only.
 """
@@ -67,12 +67,12 @@ def plate_for(pools, time_s):
     return None if best is None or best[0] > 120 else np.asarray(best[1])
 
 
-def pulled_back(nxt, flow):
-    """The next frame sampled at each pixel's position plus its motion. nxt (1, 3, H, W), flow (H, W, 2) in pixels."""
+def pulled_back(other, flow):
+    """Another frame sampled at each pixel's position plus its motion. other (1, 3, H, W), flow (H, W, 2) in pixels."""
     H, W = flow.shape[:2]
     ys, xs = torch.meshgrid(torch.arange(H, device=flow.device, dtype=torch.float32), torch.arange(W, device=flow.device, dtype=torch.float32), indexing="ij")
     grid = torch.stack([(xs + flow[..., 0]) / (W - 1) * 2 - 1, (ys + flow[..., 1]) / (H - 1) * 2 - 1], -1)[None]
-    return F.grid_sample(nxt, grid, mode="bilinear", padding_mode="border", align_corners=True)
+    return F.grid_sample(other, grid, mode="bilinear", padding_mode="border", align_corners=True)
 
 
 def run_clip(runner, frames, meta, plate, film_path=None, edge=60):
@@ -86,12 +86,12 @@ def run_clip(runner, frames, meta, plate, film_path=None, edge=60):
         fish, label = decode(out)
         per_frame.append(fish)
         labels.append(label.to("cpu").numpy().astype(np.uint8))
-        if t + 1 < T and t % 5 == 0 and (label > 0).any():
+        if t > 0 and t % 5 == 0 and (label > 0).any():
             a = torch.from_numpy(np.ascontiguousarray(frames[t])).to(dev).permute(2, 0, 1)[None].float()
-            b = torch.from_numpy(np.ascontiguousarray(frames[t + 1])).to(dev).permute(2, 0, 1)[None].float()
+            b = torch.from_numpy(np.ascontiguousarray(frames[t - 1])).to(dev).permute(2, 0, 1)[None].float()
             m = label > 0
-            pred = out["flow"][0, :2].repeat_interleave(2, 1).repeat_interleave(2, 2).permute(1, 2, 0)[:H, :W] * C.FLOW_SCALE
-            g0, g1 = (cv2.cvtColor(np.ascontiguousarray(frames[i]), cv2.COLOR_RGB2GRAY) for i in (t, t + 1))
+            pred = out["flow"][0, 2:].repeat_interleave(2, 1).repeat_interleave(2, 2).permute(1, 2, 0)[:H, :W] * C.FLOW_SCALE
+            g0, g1 = (cv2.cvtColor(np.ascontiguousarray(frames[i]), cv2.COLOR_RGB2GRAY) for i in (t, t - 1))
             classical = torch.from_numpy(dis.calc(g0, g1, None)).to(dev)
             err = lambda f: float((pulled_back(b, f) - a).abs().mean(1)[0][m].sum())
             photo["predicted"] += err(pred)
@@ -147,7 +147,7 @@ def run_clip(runner, frames, meta, plate, film_path=None, edge=60):
         rows.append([{"track": int(tid), "xy": [round(v, 1) for v in fish["xy"][j].tolist()], "score": round(float(fish["score"][j]), 3),
                       "area": int(fish["area"][j]), "length_px": round(float(L[j]), 1), "length_mm": round(float(np.exp(fish["attr"][j, 0]) * C.LENGTH_REF_MM), 2),
                       "male": bool(fish["attr"][j, 1] > 0), "kpt": [[round(v, 1) for v in p] for p in fish["kpt"][j].tolist()],
-                      "fwd": [round(v, 2) for v in fish["fwd"][j].tolist()]} for j, tid in enumerate(frame_ids)])
+                      "from_last": [round(-v, 2) for v in fish["bwd"][j].tolist()]} for j, tid in enumerate(frame_ids)])
     return summary, rows
 
 
