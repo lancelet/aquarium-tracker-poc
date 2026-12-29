@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run a trained network on real clips, which have no labels, and report what can be measured without them.
 
-    python -m fishnet.evaluate_real --model RUN/model.pt --clips /data/fishnet/real/clips --pools /data/fishnet/real --out RUN/real [--films]
+    python -m fishnet.evaluate_real --model RUN/model.pt --clips /data/fishnet/real/clips --pools /data/fishnet/real --out RUN/real [--films] [--stills 6]
 
 For each clip, OUT/<clip>.json holds every fish found in every frame (track, centre, key points, length, sex, score),
 and OUT/summary.json these numbers. None of them is accuracy; they are consistency, and comparison with a baseline.
+--films writes the overlay film of each clip, and --stills N writes N frames of each, evenly spaced, as a plain
+picture and one with the found fish drawn on, to be checked by eye.
   fish per frame               the tub's population does not change within a clip, so this should be steady
   tracks                       how many, how long, and how many start or stop away from the picture's edge
   motion                       for the pixels of found fish: how well the last frame, read where the predicted motion
@@ -75,7 +77,7 @@ def pulled_back(other, flow):
     return F.grid_sample(other, grid, mode="bilinear", padding_mode="border", align_corners=True)
 
 
-def run_clip(runner, frames, meta, plate, film_path=None, edge=60):
+def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60):
     T, H, W = frames.shape[:3]
     dev = runner.dev
     per_frame, labels, flows = [], [], []
@@ -111,6 +113,12 @@ def run_clip(runner, frames, meta, plate, film_path=None, edge=60):
     if film_path:
         trails = {}
         write_film(film_path, (draw(np.asarray(frames[t]), labels[t], per_frame[t], ids[t], trails) for t in range(T)), (H, W), meta["fps"])
+    if stills:
+        path, count = stills
+        for t in np.linspace(T * 0.05, T * 0.95, count).astype(int):
+            cv2.imwrite(f"{path}-f{t:04d}.jpg", np.asarray(frames[t])[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
+            cv2.imwrite(f"{path}-f{t:04d}-found.jpg", draw(np.asarray(frames[t]), labels[t], per_frame[t], ids[t], {}, dim=1.0, tint=0.3)[..., ::-1],
+                        [cv2.IMWRITE_JPEG_QUALITY, 92])
 
     counts = np.array([int((i > 0).sum()) for i in ids])
     raw_counts = np.array([len(f["xy"]) for f in per_frame])
@@ -159,6 +167,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", default="")
     ap.add_argument("--films", action="store_true")
+    ap.add_argument("--stills", type=int, default=0)
     ap.add_argument("--frames", type=int)
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -171,7 +180,10 @@ def main():
         if a.frames:
             frames = frames[:a.frames]
         plate = plate_for(a.pools, meta["times"][len(meta["times"]) // 2]) if a.pools else None
-        summary[name], rows = run_clip(runner, frames, meta, plate, os.path.join(a.out, name + ".mp4") if a.films else None)
+        if a.stills:
+            os.makedirs(os.path.join(a.out, "stills"), exist_ok=True)
+        summary[name], rows = run_clip(runner, frames, meta, plate, os.path.join(a.out, name + ".mp4") if a.films else None,
+                                       (os.path.join(a.out, "stills", name), a.stills) if a.stills else None)
         with open(os.path.join(a.out, name + ".json"), "w") as fh:
             json.dump({"clip": name, "fps": meta["fps"], "times": meta["times"][:len(rows)], "frames": rows}, fh)
         s = summary[name]

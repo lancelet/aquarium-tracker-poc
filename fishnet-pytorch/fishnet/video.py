@@ -27,14 +27,14 @@ def colour(track):
     return int(r * 255), int(g * 255), int(b * 255)
 
 
-def draw(frame, label, fish, ids, trails):
+def draw(frame, label, fish, ids, trails, dim=0.8, tint=0.45):
     """frame (H, W, 3) RGB uint8, label (H, W) uint8 from decode, ids: the track of each fish. Returns the drawn frame."""
-    out = (frame.astype(np.float32) * 0.8).astype(np.uint8)
+    out = (frame.astype(np.float32) * dim).astype(np.uint8)
     lut = np.zeros((256, 3), np.float32)
     for j, tid in enumerate(ids):
         lut[j + 1] = colour(int(tid)) if tid else (200, 200, 200)
     m = label > 0
-    out[m] = (0.55 * frame[m] + 0.45 * lut[label[m]]).astype(np.uint8)
+    out[m] = ((1 - tint) * frame[m] + tint * lut[label[m]]).astype(np.uint8)
     edges = cv2.morphologyEx(label, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
     out[edges] = lut[label[edges]].astype(np.uint8)
     for j, tid in enumerate(ids):
