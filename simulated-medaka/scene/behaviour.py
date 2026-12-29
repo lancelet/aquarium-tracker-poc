@@ -58,6 +58,48 @@ PARAMS = dict(
 )
 
 
+# A fish as a solid for keeping fish apart: a stick from snout to tail tip, this far round it (in standard lengths)
+REACH = dict(tail=1.22, wide=0.13, deep=0.14)
+
+
+def _stick_gaps(a0, a1, b0, b1):
+    """Least distance in the plane between sticks a0-a1 and b0-b1, and a unit direction from b to a: (pairs,), (pairs, 2)."""
+    def point_to(p, q0, q1):
+        d = q1 - q0
+        t = np.clip(((p - q0) * d).sum(-1) / np.maximum((d * d).sum(-1), 1e-12), 0, 1)
+        return p - (q0 + t[:, None] * d)
+    best = np.stack([point_to(a0, b0, b1), point_to(a1, b0, b1), -point_to(b0, a0, a1), -point_to(b1, a0, a1)], 1)
+    dist = np.linalg.norm(best, axis=-1)
+    j = dist.argmin(1)
+    v, gap = best[np.arange(len(j)), j], dist[np.arange(len(j)), j]
+
+    def side(p, q0, q1):
+        return (q1[:, 0] - q0[:, 0]) * (p[:, 1] - q0[:, 1]) - (q1[:, 1] - q0[:, 1]) * (p[:, 0] - q0[:, 0])
+    cross = (side(a0, b0, b1) * side(a1, b0, b1) < 0) & (side(b0, a0, a1) * side(b1, a0, a1) < 0)
+    mid = 0.5 * (a0 + a1) - 0.5 * (b0 + b1)
+    v = np.where(cross[:, None], mid, v)
+    return np.where(cross, 0.0, gap), v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+def too_close(pos, yaw, L, margin=1.0):
+    """Pairs of fish whose bodies would share space: overlapping in the plane and not one clear above the other.
+    pos (n, 3), yaw (n,), L (n,). Returns (i, j, gap in the plane, wanted gap, |dz|, wanted |dz|, direction j to i)."""
+    n = len(L)
+    i, j = np.triu_indices(n, 1)
+    d = np.stack([np.cos(yaw), np.sin(yaw)], 1)
+    head, tail = pos[:, :2] + d * (PIVOT * L)[:, None], pos[:, :2] - d * ((REACH["tail"] - PIVOT) * L)[:, None]
+    gap, way = _stick_gaps(head[i], tail[i], head[j], tail[j])
+    wide, deep = margin * REACH["wide"] * (L[i] + L[j]), margin * REACH["deep"] * (L[i] + L[j])
+    dz = np.abs(pos[i, 2] - pos[j, 2])
+    bad = (gap < wide) & (dz < deep)
+    return i[bad], j[bad], gap[bad], wide[bad], dz[bad], deep[bad], way[bad]
+
+
+def intersections(sim, margin=0.8):
+    """How many (pair, frame)s of a finished simulation have two fish sharing space, by the same test a little relaxed."""
+    return int(sum(len(too_close(sim["pos"][:, f], sim["yaw"][:, f], sim["lengths"], margin)[0]) for f in range(sim["pos"].shape[1])))
+
+
 def _wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
@@ -143,8 +185,10 @@ def simulate(n_fish, n_frames, fps, tank, lengths, seed=0, params=None, warmup_s
     phase = rng.uniform(0, 1, n_fish)           # tail beat phase, cycles
     pec_phase = rng.uniform(0, 1, n_fish)
     pec_twist0 = rng.uniform(-70, -45, n_fish)   # deg: the fins lie flat like wings (the footage's fish hold them so)
-    pec_sweep0 = rng.uniform(45, 65, n_fish)     # deg out from the body when hovering or slow
-    pec_spread0 = rng.uniform(0.65, 1.0, n_fish)
+    pec_sweep0 = rng.uniform(15, 60, n_fish)     # deg out from the body when hovering or slow
+    pec_spread0 = rng.uniform(0.0, 0.8, n_fish)
+    # the tail fin is a soft sheet: it lags the beat and lies over to one side, so from above it shows as a fan
+    tail_twist_amp, tail_twist_set = rng.uniform(15, 70, n_fish), rng.normal(0, 18, n_fish)
     pec_wander = rng.uniform(0, 6.28, (2, n_fish))
     feed = np.zeros(n_fish)                     # >0: rising to bite; counts down after the bite
     feeding = np.zeros(n_fish, bool)
@@ -155,7 +199,7 @@ def simulate(n_fish, n_frames, fps, tank, lengths, seed=0, params=None, warmup_s
 
     keys = ("swim_bend_deg", "swim_phase", "turn_deg", "pec_beat_deg", "pec_phase", "pec_sweep_L_deg", "pec_sweep_R_deg",
             "pec_twist_L_deg", "pec_twist_R_deg",
-            "pec_spread", "dorsal_fold", "anal_fold", "fin_wave_deg", "caudal_spread", "pelvic_spread_deg", "eat",
+            "pec_spread", "dorsal_fold", "anal_fold", "fin_wave_deg", "caudal_spread", "pelvic_spread_deg", "eat", "tail_twist_deg",
             "head_lift_deg", "breath_depth")
     out = {"pos": np.zeros((n_fish, n_frames, 3)), "yaw": np.zeros((n_fish, n_frames)), "pitch": np.zeros((n_fish, n_frames)),
            "roll": np.zeros((n_fish, n_frames)), "speed": np.zeros((n_fish, n_frames)), "mood": np.zeros((n_fish, n_frames), int),
@@ -260,6 +304,23 @@ def simulate(n_fish, n_frames, fps, tank, lengths, seed=0, params=None, warmup_s
         vz += dt * (Q["depth_gain"] * (ztarget - pos[:, 2]) * np.where(feeding, 6.0, 1.0) - vz) / 0.5
         vz = np.clip(vz, -0.04, 0.05)
         pos[:, 2] = np.clip(pos[:, 2] + vz * dt, fl - 0.3 * L + 0.004, -0.0035)
+        # ---- no two fish in the same place: where they overlap in the plane one goes over the other, the upper one
+        # up and the lower one down; where there is no room for that (the floor, the surface) they are moved apart
+        for _ in range(4):
+            pi, pj, gap, wide, dz, deep, way = too_close(pos, yaw, L)
+            if not len(pi):
+                break
+            for a, b, g, w, z, dp, u in zip(pi, pj, gap, wide, dz, deep, way):
+                up, down = (a, b) if pos[a, 2] >= pos[b, 2] else (b, a)
+                need = 0.5 * (dp - z) + 1e-4
+                pos[up, 2] += need
+                pos[down, 2] -= need
+                for k in (up, down):
+                    pos[k, 2] = min(max(pos[k, 2], fl[k] - 0.3 * L[k] + 0.004), -0.0035)
+                if abs(pos[up, 2] - pos[down, 2]) < dp:
+                    pos[a, :2] += u * 0.5 * (w - g + 1e-4)
+                    pos[b, :2] -= u * 0.5 * (w - g + 1e-4)
+            zpref = np.clip(np.where(np.isin(np.arange(n_fish), np.concatenate([pi, pj])), pos[:, 2], zpref), -hi, -lo)
         at_top = feeding & (pos[:, 2] > -0.007)
         for i in np.nonzero(at_top & (feed == 0))[0]:
             feed[i] = 0.6                                       # s: the bite and the turn away
@@ -312,7 +373,9 @@ def simulate(n_fish, n_frames, fps, tank, lengths, seed=0, params=None, warmup_s
             c["dorsal_fold"][:, f] = 0.1 + 0.45 * glide
             c["anal_fold"][:, f] = 0.45 * glide
             c["fin_wave_deg"][:, f] = 7 + 7 * glide
-            c["caudal_spread"][:, f] = 0.15 - 0.45 * glide + 0.5 * np.clip(np.abs(inside), 0, 1)
+            c["caudal_spread"][:, f] = 0.45 - 0.35 * glide + 0.5 * np.clip(np.abs(inside), 0, 1)
+            c["tail_twist_deg"][:, f] = np.clip(tail_twist_set + tail_twist_amp * np.clip(bend / 4.0, 0.25, 1.0) * np.cos(2 * math.pi * (phase - 1.0))
+                                                + 25 * np.clip(tbend / 30.0, -1, 1), -80, 80)
             c["pelvic_spread_deg"][:, f] = 5 - 20 * glide
             c["eat"][:, f] = eat
             c["head_lift_deg"][:, f] = 6 * np.clip(feeding * 1.0, 0, 1) * (pos[:, 2] > -0.02)

@@ -114,6 +114,18 @@ def set_quality(objects, q):
             ob.hide_render = ob.hide_viewport = True
 
 
+TAIL_TWIST = {"spine_28": 0.15, "spine_29": 0.25, "spine_30": 0.60}
+
+
+def size_fins(rig, appearance):
+    """Side fins smaller and the tail fin larger or smaller, by this fish's own factors."""
+    for bone in rig.pose.bones:
+        if bone.name.startswith("pectoral_base"):
+            bone.scale = (appearance.get("pectoral", 1.0),) * 3
+        elif bone.name.startswith("caudal_ray") and bone.name.endswith("_a"):
+            bone.scale = (1.0, appearance.get("caudal", 1.0), 1.0)
+
+
 def key_curve(action, datablock, path, index, frames, values):
     fc = action.fcurve_ensure_for_datablock(datablock, path, index=index)
     n = len(frames)
@@ -149,6 +161,11 @@ def animate(rig, k, sim, i, scale, frame0):
     for a, v in enumerate((roll, -pitch, yaw_out)):
         key_curve(act, rig, "rotation_euler", a, frames, v)
     for name, v in sim["ctl"].items():
+        if name == "tail_twist_deg":                           # not one of the asset's controls: turned about the last joints' own length
+            for bone, share in TAIL_TWIST.items():
+                if bone in rig.pose.bones:
+                    key_curve(act, rig, f'pose.bones["{bone}"].rotation_euler', 1, frames, np.radians(v[i]) * share)
+            continue
         if name not in rig:
             rig[name] = 0.0
         key_curve(act, rig, f'["{name}"]', 0, frames, v[i])
@@ -170,11 +187,19 @@ CAST_SPREAD = {
                 eye_blue=(0.65, 1.0),
                 white=(0.90, 1.0),           # not a shader setting: the white coat's brightness, as a share of shade_gummy.WHITE
                 tint=(-0.035, 0.035)),       # nor this: the coat a touch warmer (+: more red, less blue) or cooler
+    # as compared with the footage fish by fish on 2026-12-30 (fishnet-results/compare): whiter and more solid, the
+    # blue band from none to most of the back, side fins small and faint, the tail fin a plain pale fan; and wider
+    "tub2": dict(melanin=(0.0, 0.40), leucin=(0.90, 1.0), xanthin=(0.0, 0.10),
+                 window=(0.10, 0.50), body_light=(0.0, 0.75),
+                 fin_white=(0.50, 1.0), fin_hide=(0.30, 0.85), fin_solid=(0.15, 0.55),
+                 eye_blue=(0.3, 1.0), white=(0.95, 1.18), tint=(-0.02, 0.06),
+                 pectoral=(0.40, 0.90), caudal=(0.95, 1.40)),     # not shader settings: fin sizes against the asset's
 }
+NOT_SHADER = ("white", "tint", "pectoral", "caudal")
 CAST_SIZE = 60
 # What the asset files were shaded with beyond shade_gummy.LOOKS[look], so that a fish made again without any
 # change of its own comes out as the asset's (checked by rendering the two side by side)
-CAST_BASE = {"tub": {"iridophore": 1.0}}
+CAST_BASE = {"tub": {"iridophore": 1.0}, "tub2": {"iridophore": 1.0}}
 
 
 def cast(cast_seed, n=CAST_SIZE, shoal=None):
@@ -191,9 +216,9 @@ def cast(cast_seed, n=CAST_SIZE, shoal=None):
         for name, (lo, hi) in CAST_SPREAD.get(look, {}).items():
             app[name] = round(float(np.clip(r.normal((lo + hi) / 2, (hi - lo) / 4), lo - (hi - lo) * 0.15, hi + (hi - lo) * 0.15)), 4)
             app[name] = app[name] if name == "tint" else max(0.0, app[name])
-        for name in ("leucin", "body_light", "eye_blue", "white"):
+        for name in ("leucin", "body_light", "eye_blue", "white", "fin_white", "fin_hide"):
             if name in app:
-                app[name] = min(1.0, app[name])
+                app[name] = min(1.2 if name == "white" and look != "tub" else 1.0, app[name])
         app["seed"] = round(float(r.uniform(0, 50)), 3)             # where the speckles and scale flecks fall
         out.append({"individual_id": i + 1, "look": look, "sex": "M" if r.uniform() < shoal["male_share"] else "F",
                     "standard_length_mm": round(float(r.uniform(*shoal["length_mm"])), 3),
@@ -214,7 +239,7 @@ def reshade(objects, k, look_name, appearance):
     look = dict(_gummy["WILD"])
     look.update(_gummy["LOOKS"][look_name])
     look.update(CAST_BASE.get(look_name, {}))
-    look.update({name: v for name, v in appearance.items() if name not in ("white", "tint")})
+    look.update({name: v for name, v in appearance.items() if name not in NOT_SHADER})
     fish = {"prefix": f"fish{k:02d}"}
     # the coat's own colour is a constant of shade_gummy, read when a material is made: set for this fish, put back after
     home = _gummy["skin_material"].__globals__
@@ -333,6 +358,10 @@ def main():
         tank["cover"] = {"x0": float(gx[0]), "y0": float(gy[0]), "step": step, "depths": depths,
                          "maps": np.round(maps / max(maps.max(), 1e-6), 3).tolist()}
     sim = behaviour.simulate(n, a.frames, fps, tank, SLs, seed=a.seed, params=json.loads(a.behaviour)) if n else None
+    shared = behaviour.intersections(sim) if n else 0
+    print(f"SYNTH gen fish sharing space: {shared} (pair, frame)s", flush=True)
+    if shared:
+        raise SystemExit("SYNTH error: fish pass through one another in this simulation")
     quality = CHEAP if a.quality == "cheap" else FULL
     fish_meta = []
     for i in range(n):
@@ -351,6 +380,7 @@ def main():
         if members:
             gy, gz = members[i]["girth"]
             reshade(objects, k, fish_look[i], members[i]["appearance"])
+            size_fins(rig, members[i]["appearance"])
         rig.scale = (scale, scale * gy, scale * gz)
         for ob in objects:
             ob.pass_index = k if ob.name.split(".")[0].endswith("_body") else 100 + k

@@ -14,6 +14,7 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 RS=$(dirname "$HERE"); M=/rs/$(basename "$HERE")
 FRAMES=${SET4_FRAMES:-96}; SAMPLES=${SET4_SAMPLES:-96}; PREFIX=${SET4_PREFIX:-set4}
 FIRST=${SET4_FIRST:-401}; COUNT=${SET4_COUNT:-24}
+V=${SET4_VARY:-}                             # "set5": the settings of scene/vary.py closer() (set 5), with SET4_PREFIX=set5 SET4_FIRST=501
 U="$(id -u):$(id -g)"
 blender() { docker run --rm --user "$U" -e HOME=/tmp "$@"; }
 B="-v $RS:/rs blender-render:5.3.1 /rs/blender-5.3.1-linux-x64/blender"
@@ -38,8 +39,8 @@ for fish in 12 20 8 16 24 10 18 6 22 14 9 17 13 21 7 19 11 23 15 8 20 12 16 10; 
   echo "$(date +%H:%M) start $NAME fish=$fish $kind"
   if [ ! -f "$S/scene.blend" ]; then
     blender $B -b -P $M/generate.py -- --out $C --seed $seed --frames $FRAMES --fish $fish --cast-seed $seed \
-      --params "$(py $M/scene/vary.py $seed $kind params)" --shoal "$(py $M/scene/vary.py $seed $kind shoal)" \
-      --behaviour "$(py $M/scene/vary.py $seed $kind behaviour)" 2>&1 | grep -E 'SYNTH (gen|warn)|rror|Traceback|  File '
+      --params "$(py $M/scene/vary.py $seed $kind params $V)" --shoal "$(py $M/scene/vary.py $seed $kind shoal $V)" \
+      --behaviour "$(py $M/scene/vary.py $seed $kind behaviour $V)" 2>&1 | grep -E 'SYNTH (gen|warn)|rror|Traceback|  File '
   fi
   [ -f "$S/scene.blend" ] || { echo "generation failed $NAME"; continue; }
   for jobs in 3 2 1; do
@@ -52,7 +53,7 @@ for fish in 12 20 8 16 24 10 18 6 22 14 9 17 13 21 7 19 11 23 15 8 20 12 16 10; 
     echo "$(date +%H:%M) pass with $jobs: $(count "$S/render") pictures, $(count "$S/truth") truth files"
   done
   [ "$(count "$S/render")" -ge $FRAMES ] && [ "$(count "$S/truth")" -ge $((3 * FRAMES)) ] || { echo "render incomplete $NAME"; continue; }
-  py $M/post.py $C --params "$(py $M/scene/vary.py $seed $kind post)" | tail -1
+  py $M/post.py $C --params "$(py $M/scene/vary.py $seed $kind post $V)" | tail -1
   py $M/labels.py export $C | tail -1
   py $M/labels.py check $C > /dev/null
   py $M/labels.py overlay $C > /dev/null

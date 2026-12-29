@@ -114,7 +114,7 @@ def wider(seed, matched):
     shoal = {"length_mm": [round(u(12.0, 16.0), 1), round(u(28.0, 36.0), 1)], "girth_width": [1.0, round(u(1.2, 1.4), 2)],
              "girth_depth": [0.95, round(u(1.08, 1.2), 2)]}
     behaviour = {"depth_pref": [round(u(0.006, 0.02), 3), round(u(0.16, 0.24), 3)], "depth_pref_shape": round(u(1.4, 4.0), 2)}
-    if seed % 3 == 0:
+    if hard(seed):
         # the hard third: fish crowd together under the camera and go in under the plants, so that many are partly
         # hidden by a plant or by one another (what the network trained on sets 1 to 3 found least often)
         behaviour.update({"home": [round(u(0.05, 0.07), 3), round(u(0.035, 0.045), 3)], "home_gain": 2.0, "avoid_gain": round(u(0.5, 1.0), 2),
@@ -128,13 +128,45 @@ def wider(seed, matched):
     return {"params": P, "shoal": shoal, "behaviour": behaviour, "post": post}
 
 
+def hard(seed, share=3):
+    return seed % share == 0
+
+
+def closer(seed, matched):
+    """Set 5: as set 4, corrected against the footage fish by fish (fishnet-results/compare, 2026-12-30). The fish are the
+    "tub2" look (whiter, more solid, small side fins, a tail fin that shows), with a few of the old look; less blur and
+    glow than set 4, whose softest fish had no outline left; more sun, so pale fish clip as the footage's do; and
+    half the sequences are crowded ones, where fish cross over and under one another."""
+    W = wider(seed, matched)
+    rng = random.Random(seed * 7919 + 11)
+    u = rng.uniform
+    logu = lambda lo, hi: lo * (hi / lo) ** rng.random()
+    P, shoal, behaviour, post = W["params"], W["shoal"], W["behaviour"], W["post"]
+    P["fstop"] = round(logu(1.8, 5.6), 2)
+    if matched:
+        P["sun_strength"] = round(u(1.8, 3.4), 2)
+    shoal["looks"] = {"tub2": 0.85, "tub": 0.15}
+    for k in ("home", "home_gain", "avoid_gain", "attract_gain", "cover_gain", "cover_sparse", "cover_dense"):
+        behaviour.pop(k, None)
+    P.pop("matched_strands", None)
+    if hard(seed, 2):
+        behaviour.update({"home": [round(u(0.045, 0.07), 3), round(u(0.03, 0.045), 3)], "home_gain": 2.0, "avoid_gain": round(u(0.2, 0.8), 2),
+                          "attract_gain": round(u(0.3, 0.6), 2), "cover_gain": round(u(0.5, 1.2), 2), "cover_sparse": 0.5, "cover_dense": 0.85})
+        if matched:
+            P["matched_strands"] = int(u(1800, 2800))
+    post.update({"exposure": round(u(0.95, 1.2), 3), "bloom": round(u(0.15, 0.7), 2), "bloom_threshold": round(u(0.40, 0.60), 2),
+                 "soft_sigma_at_1920": round(logu(0.35, 0.85), 2)})
+    return {"params": P, "shoal": shoal, "behaviour": behaviour, "post": post}
+
+
 def repost(seed):
     """The camera's look alone, for grading an already rendered sequence again (batch/set3v.sh)."""
     return wider(seed, True)["post"]
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2:                                       # vary.py SEED matched|scene params|shoal|behaviour|post
-        print(json.dumps(wider(int(sys.argv[1]), sys.argv[2] == "matched")[sys.argv[3]]))
+    if len(sys.argv) > 2:                                       # vary.py SEED matched|scene params|shoal|behaviour|post [set5]
+        make = closer if sys.argv[4:] == ["set5"] else wider
+        print(json.dumps(make(int(sys.argv[1]), sys.argv[2] == "matched")[sys.argv[3]]))
     else:
         print(json.dumps(vary(int(sys.argv[1]))))
