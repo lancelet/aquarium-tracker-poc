@@ -26,6 +26,7 @@ import torch
 import torch.nn.functional as F
 
 from . import config as C
+from .audit import still_frames
 from .decode import body_length, decode
 from .infer import Runner, drop_short, follow
 from .metrics import pair_up
@@ -115,7 +116,7 @@ def run_clip(runner, frames, meta, plate, film_path=None, stills=None, edge=60):
         write_film(film_path, (draw(np.asarray(frames[t]), labels[t], per_frame[t], ids[t], trails) for t in range(T)), (H, W), meta["fps"])
     if stills:
         path, count = stills
-        for t in np.linspace(T * 0.05, T * 0.95, count).astype(int):
+        for t in still_frames(T, count):
             cv2.imwrite(f"{path}-f{t:04d}.jpg", np.asarray(frames[t])[..., ::-1], [cv2.IMWRITE_JPEG_QUALITY, 92])
             cv2.imwrite(f"{path}-f{t:04d}-found.jpg", draw(np.asarray(frames[t]), labels[t], per_frame[t], ids[t], {}, dim=1.0, tint=0.3)[..., ::-1],
                         [cv2.IMWRITE_JPEG_QUALITY, 92])
