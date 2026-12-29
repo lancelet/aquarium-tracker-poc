@@ -9,7 +9,8 @@ Distances scale with the fish. Each peak has a length, read from the key points 
 than itself (a large fish can raise several bumps; merge="near" drops it wherever its vote lands, which also loses
 fish that lie across one another), and a
 pixel joins a peak if its vote lands within `reach` lengths of it, at least `radius` pixels. Two peaks whose pixels
-then vote, on average, for centres within `same` lengths of each other are one fish.
+then place the fish's key points, on average, within `same` lengths of each other are one fish: two fish that lie
+across one another can share a centre, but not a snout and a tail.
 
 Fish pixels that joined no peak are not thrown away (`rescue`). They are taken a connected patch at a time. A patch
 that is no larger than a fish and votes for a centre within `attach` lengths of that fish's is part of it (a tail, a
@@ -28,7 +29,7 @@ PLAIN = {"merge": "near", "rescue": False, "same": 0}       # decoding as first 
 
 @torch.no_grad()
 def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="vote", rescue=True,
-           attach=0.35, new_pixels=1000, same=0.1):
+           attach=0.35, new_pixels=1000, same=0.2):
     """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
     (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak, rescued), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
@@ -80,8 +81,9 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
     if same and n > 1:
         got = whose >= 0
         count = torch.bincount(whose[got], minlength=n).float()
-        c = torch.zeros(n, 2, device=dev).index_add_(0, whose[got], vote[got]) / count.clamp(min=1)[:, None]
-        d = torch.cdist(c, c) / torch.maximum(length[:, None], length[None]).clamp(min=1)
+        k = cell[got].repeat(1, len(C.KEYPOINTS)) + out["kpt"][0][:, hy[got], hx[got]].float().t() * C.OFFSET_SCALE
+        k = (torch.zeros(n, k.shape[1], device=dev).index_add_(0, whose[got], k) / count.clamp(min=1)[:, None]).view(n, -1, 2)
+        d = (k[:, None] - k[None]).norm(dim=3).mean(2) / torch.maximum(length[:, None], length[None]).clamp(min=1)
         d[count == 0], d[:, count == 0] = float("inf"), float("inf")
         into = list(range(n))
         for i in range(1, n):                                  # strongest first
