@@ -17,7 +17,7 @@ import torch
 
 from . import config as C
 from .data import Sequence
-from .decode import decode
+from .decode import PLAIN, decode
 from .infer import Runner, drop_short, follow
 from .tracker import Tracker
 from .metrics import Frames, reach_of, tracking, truth_of
@@ -80,8 +80,7 @@ def main():
     ap.add_argument("--min-frames", type=int, default=5)
     ap.add_argument("--restart", type=int, default=0, help="forget the recurrent state every so many frames")
     ap.add_argument("--name", default="metrics")
-    ap.add_argument("--merge", default="near", choices=("near", "vote"))
-    ap.add_argument("--no-rescue", action="store_true")
+    ap.add_argument("--plain", action="store_true", help="decoding as first written")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     runner = None if a.oracle else Runner(a.model, restart=a.restart)
@@ -93,13 +92,13 @@ def main():
             seq.frames = min(seq.frames, a.frames)
         outputs = ((t, label_outputs(seq, t, dev)) for t in range(seq.frames)) if a.oracle else runner.outputs(seq.arrays["rgb"][:seq.frames])
         results[name] = score_sequence(seq, outputs, dev, a.min_frames, a.centre_at, a.start_at,
-                                       **({} if a.oracle else {"merge": a.merge, "rescue": not a.no_rescue}))
+                                       **(PLAIN if a.plain else {}))
         r = results[name]
         print(f"{name}: f1 {r['f1']:.3f} (p {r['precision']:.3f} r {r['recall']:.3f}) mask IoU {r['mask_iou_of_found_mean']:.3f} PQ {r['panoptic_quality']:.3f} "
               f"motion {r['motion_from_last_frame_error_px']:.2f} px, MOTA {r['tracking']['mota']:.3f} IDF1 {r['tracking']['idf1']:.3f} switches {r['tracking']['identity_switches']}", flush=True)
     with open(os.path.join(a.out, "oracle.json" if a.oracle else a.name + ".json"), "w") as fh:
         json.dump({"model": a.model, "commit": os.environ.get("GIT_COMMIT", "unknown"), "centre_at": a.centre_at, "start_at": a.start_at,
-                   "min_frames": a.min_frames, "restart": a.restart, "merge": a.merge, "rescue": not a.no_rescue, "sequences": results}, fh, indent=1)
+                   "min_frames": a.min_frames, "restart": a.restart, "plain_decoding": a.plain, "sequences": results}, fh, indent=1)
 
 
 if __name__ == "__main__":

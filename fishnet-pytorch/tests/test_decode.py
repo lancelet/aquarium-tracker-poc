@@ -66,7 +66,7 @@ class UnjoinedPixels(unittest.TestCase):
         out = {k: v.clone() for k, v in self.out.items()}
         x, y = np.rint(self.seq.tab["com"][0, 2]).astype(int)
         out["centre"][..., y - 20:y + 20, x - 20:x + 20] = -20.0
-        fish, label = decode(out)
+        fish, label = decode(out, new_pixels=300)
         self.assertEqual(len(fish["xy"]), 3)
         self.assertEqual(int(fish["rescued"].sum()), 1)
         j = int(fish["rescued"].nonzero()[0])

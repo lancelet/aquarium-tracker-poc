@@ -28,7 +28,7 @@ import torch.nn.functional as F
 
 from . import config as C
 from .audit import still_frames
-from .decode import body_length, decode
+from .decode import PLAIN, body_length, decode
 from .infer import Runner, drop_short, follow
 from .tracker import Tracker
 from .metrics import pair_up
@@ -181,8 +181,7 @@ def main():
     ap.add_argument("--min-frames", type=int, default=5, help="tracks seen in fewer frames are dropped")
     ap.add_argument("--frames", type=int)
     ap.add_argument("--restart", type=int, default=0, help="forget the recurrent state every so many frames")
-    ap.add_argument("--merge", default="near", choices=("near", "vote"))
-    ap.add_argument("--no-rescue", action="store_true", help="drop fish pixels that joined no centre, as decoding first did")
+    ap.add_argument("--plain", action="store_true", help="decoding as first written")
     ap.add_argument("--marks", help="folder of by-eye marks: keep each pixel's track at the marked frames, for fishnet.audit")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
@@ -208,7 +207,7 @@ def main():
                                        (os.path.join(a.out, "stills", name), a.stills) if a.stills else None,
                                        centre_at=a.centre_at, start_at=a.start_at, min_frames=a.min_frames,
                                        keep=(os.path.join(a.out, "tracks", name), marked[name]) if name in marked else None,
-                                       merge=a.merge, rescue=not a.no_rescue)
+                                       **(PLAIN if a.plain else {}))
         with open(os.path.join(a.out, name + ".json"), "w") as fh:
             json.dump({"clip": name, "fps": meta["fps"], "times": meta["times"][:len(rows)], "frames": rows}, fh)
         s = summary[name]
@@ -217,7 +216,7 @@ def main():
               f"(not moving {s['motion_match_error_not_moving']:.2f}, classical {s['motion_match_error_classical']:.2f})", flush=True)
     with open(os.path.join(a.out, "summary.json"), "w") as fh:
         json.dump({"model": a.model, "commit": os.environ.get("GIT_COMMIT", "unknown"), "centre_at": a.centre_at, "start_at": a.start_at,
-                   "min_frames": a.min_frames, "restart": a.restart, "merge": a.merge, "rescue": not a.no_rescue, "clips": summary}, fh, indent=1)
+                   "min_frames": a.min_frames, "restart": a.restart, "plain_decoding": a.plain, "clips": summary}, fh, indent=1)
 
 
 if __name__ == "__main__":

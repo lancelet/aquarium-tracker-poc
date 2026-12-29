@@ -5,8 +5,9 @@ output is for) and joins the nearest peak within reach of its vote; a fish's oth
 pixels. The half-size outputs are read at each pixel's 2x2 cell.
 
 Distances scale with the fish. Each peak has a length, read from the key points at the peak. A weaker peak within
-`apart` lengths of a stronger one is the same fish and is dropped (a large fish can raise several bumps; with
-merge="vote", only if the weaker peak's own vote lands nearer the stronger peak than itself), and a
+`apart` lengths of a stronger one is the same fish and is dropped if its own vote lands nearer the stronger peak
+than itself (a large fish can raise several bumps; merge="near" drops it wherever its vote lands, which also loses
+fish that lie across one another), and a
 pixel joins a peak if its vote lands within `reach` lengths of it, at least `radius` pixels. Two peaks whose pixels
 then vote, on average, for centres within `same` lengths of each other are one fish.
 
@@ -22,10 +23,12 @@ import torch.nn.functional as F
 
 from . import config as C
 
+PLAIN = {"merge": "near", "rescue": False, "same": 0}       # decoding as first written, for comparison
+
 
 @torch.no_grad()
-def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="near", rescue=True,
-           attach=0.35, new_pixels=300, same=0.1):
+def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="vote", rescue=True,
+           attach=0.35, new_pixels=1000, same=0.1):
     """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
     (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak, rescued), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
