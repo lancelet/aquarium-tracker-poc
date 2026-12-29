@@ -96,5 +96,38 @@ def vary(seed):
     return P
 
 
+def wider(seed, matched):
+    """Set 4: more variety in what the camera and the fish do, aimed at what the network trained on sets 1 to 3 was
+    least sure of in the real footage: large fish near the surface, out of focus, bright and blooming.
+    Returns the overrides for generate.py's --params, --shoal and --behaviour, and for post.py's --params."""
+    rng = random.Random(seed * 104729 + 7)
+    u = rng.uniform
+    logu = lambda lo, hi: lo * (hi / lo) ** rng.random()
+    if matched:
+        P = {"backdrop": "matched", "fps": 29.97, "sun_strength": round(u(1.2, 2.8), 2), "sun_angle_deg": rng.choice([8.0, 25.0, 25.0, 40.0]),
+             "sky_strength": round(u(0.9, 1.5), 2)}
+    else:
+        P = vary(seed)
+    P["fstop"] = round(logu(1.0, 4.5), 2)                      # wide open: fish away from the focus are soft, as the phone's are
+    P["focus_apparent"] = round(u(0.25, 0.32), 3)
+    P["shutter"] = round(logu(0.1, 0.6), 3)                    # some smear on fast fish
+    shoal = {"length_mm": [round(u(12.0, 16.0), 1), round(u(28.0, 36.0), 1)], "girth_width": [1.0, round(u(1.2, 1.4), 2)],
+             "girth_depth": [0.95, round(u(1.08, 1.2), 2)]}
+    behaviour = {"depth_pref": [round(u(0.006, 0.02), 3), round(u(0.16, 0.24), 3)], "depth_pref_shape": round(u(1.4, 4.0), 2)}
+    post = {"exposure": round(u(0.95, 1.3), 3), "bloom": round(u(0.3, 1.4), 2), "bloom_threshold": round(u(0.30, 0.55), 2),
+            "soft_sigma_at_1920": round(logu(0.35, 1.3), 2), "saturation": round(u(0.85, 1.15), 3),
+            "white_balance": [round(u(0.95, 1.05), 3), 1.0, round(u(0.95, 1.05), 3)], "noise": round(u(0.006, 0.018), 4),
+            "crf": rng.choice([23, 25, 27, 29, 31]), "seed": seed}
+    return {"params": P, "shoal": shoal, "behaviour": behaviour, "post": post}
+
+
+def repost(seed):
+    """The camera's look alone, for grading an already rendered sequence again (batch/set3v.sh)."""
+    return wider(seed, True)["post"]
+
+
 if __name__ == "__main__":
-    print(json.dumps(vary(int(sys.argv[1]))))
+    if len(sys.argv) > 2:                                       # vary.py SEED matched|scene params|shoal|behaviour|post
+        print(json.dumps(wider(int(sys.argv[1]), sys.argv[2] == "matched")[sys.argv[3]]))
+    else:
+        print(json.dumps(vary(int(sys.argv[1]))))

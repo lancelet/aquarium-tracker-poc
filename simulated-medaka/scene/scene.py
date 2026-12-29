@@ -490,6 +490,8 @@ def moss(coll, P, rng):
             side /= np.linalg.norm(side, axis=1, keepdims=True)
             tri = np.stack([at - side * 0.00022, at + side * 0.00022, at + out * ln], axis=1).reshape(-1, 3)
             parts.append((tri, np.arange(m * 3).reshape(-1, 3), shade * rng.uniform(0.8, 1.3)))
+    if not parts:                                              # a tub with no feathery plants
+        return None
     v, f, c = _join(parts)
     ob = _mesh_object(coll, "synth_moss", v, f, smooth=False, colours=c)
     ob.data.materials.append(_material("synth_moss", (1, 1, 1), rough=0.6, tint=1.0, translucent=0.4))
