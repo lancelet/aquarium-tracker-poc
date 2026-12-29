@@ -1,0 +1,17 @@
+{"clip": "tub28-test-4330", "frame": 462, "fish": [
+{"x": 918, "y": 385, "length": 330, "clear": true, "note": "largest fish, centre of frame, snout upper left near lily pad, long flowing tail lower right; two smaller fish overlap it"},
+{"x": 932, "y": 380, "length": 155, "clear": false, "note": "appears to pass under the large fish: slender tail part shows upper right (about 925-977, 315-372), pale head part lower left (about 885-915, 400-445); middle hidden, could instead be fins of the large fish"},
+{"x": 952, "y": 452, "length": 105, "clear": true, "note": "small dark slender fish touching underside of the large fish, head lower right; tail end may be hidden under the large fish"},
+{"x": 1126, "y": 497, "length": 180, "clear": true, "note": "pale, motion blurred, head to the right, just right of the large fish's tail"},
+{"x": 1736, "y": 228, "length": 185, "clear": true, "note": "over pot rim upper right, head to the right"},
+{"x": 1768, "y": 10, "length": 50, "clear": false, "note": "cut off by top edge, only a pale end visible"},
+{"x": 378, "y": 135, "length": 120, "clear": false, "note": "silvery shape lying along orange stem under moss fronds, probably a fish"},
+{"x": 580, "y": 448, "length": 80, "clear": false, "note": "pale blurred vertical shape under moss, probably a deeper fish"},
+{"x": 283, "y": 726, "length": 305, "clear": true, "note": "large fish over moss at left, head lower left, tail at top"},
+{"x": 594, "y": 646, "length": 105, "clear": true, "note": "small fish at pot rim, head at top, pale curl beside head taken as its fin"},
+{"x": 817, "y": 985, "length": 200, "clear": true, "note": "bluish, blurred, head at bottom overlapping the pale blue rim band"},
+{"x": 969, "y": 868, "length": 145, "clear": true, "note": "over gravel, head at bottom, tail at top; in overlap of bottom tiles"},
+{"x": 1606, "y": 657, "length": 115, "clear": true, "note": "small, slightly faint, inside pot near rim, head lower right"},
+{"x": 1649, "y": 938, "length": 205, "clear": true, "note": "outside pot lower right over moss, head to the left"},
+{"x": 1420, "y": 1040, "length": 70, "clear": false, "note": "faint pale diagonal streak at the bottom rim band, may be a reflection rather than a fish"}
+]}

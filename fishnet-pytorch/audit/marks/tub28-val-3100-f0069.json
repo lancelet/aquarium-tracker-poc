@@ -1,0 +1,20 @@
+{"clip": "tub28-val-3100", "frame": 69, "fish": [
+{"x": 950, "y": 20, "length": 125, "clear": true, "note": "at top edge, head just clipped by frame; tail to lower right"},
+{"x": 1065, "y": 12, "length": 105, "clear": false, "note": "at top edge, cut off lengthwise by frame; a fish, but visible fraction uncertain"},
+{"x": 835, "y": 138, "length": 185, "clear": true, "note": "head upper left, tail lower right"},
+{"x": 1330, "y": 126, "length": 140, "clear": true, "note": "head lower left, between yellow stems"},
+{"x": 717, "y": 232, "length": 65, "clear": false, "note": "faint bluish streak, deep, at upper-left edge of lily pad; may not be a fish"},
+{"x": 1200, "y": 273, "length": 130, "clear": true, "note": "head left; tail passes under a yellow stem"},
+{"x": 1565, "y": 281, "length": 135, "clear": true, "note": "deeper, somewhat blurred; head lower right"},
+{"x": 680, "y": 360, "length": 185, "clear": true, "note": "head left, tail over lily pad"},
+{"x": 1608, "y": 407, "length": 155, "clear": true, "note": "head upper left, near pot rim"},
+{"x": 945, "y": 575, "length": 185, "clear": true, "note": "curved, head lower left below lily pad, tail curls down at right"},
+{"x": 1415, "y": 632, "length": 205, "clear": true, "note": "head left"},
+{"x": 1685, "y": 690, "length": 320, "clear": true, "note": "large, motion-blurred, bent in a sharp C (turning); head at right ~(1815,700), tail tip at top ~(1740,548); middle is approximate"},
+{"x": 1708, "y": 772, "length": 180, "clear": true, "note": "slender, just below the large blurred fish, head touching it; tail to lower right"},
+{"x": 630, "y": 812, "length": 305, "clear": true, "note": "large, head upper right, crossing pot rim"},
+{"x": 1457, "y": 910, "length": 420, "clear": true, "note": "very large, near surface, head right, tail fin at left"},
+{"x": 1505, "y": 862, "length": 75, "clear": false, "note": "pale blurred shape sticking up from the back of the very large fish; either tail of a fish hidden beneath it or one of its fins"},
+{"x": 1055, "y": 950, "length": 255, "clear": true, "note": "head lower left over pot rim, tail upper right"},
+{"x": 1440, "y": 1040, "length": 95, "clear": false, "note": "at bottom edge, head only, rest outside frame; blurred over the blue rim"}
+]}

@@ -1,0 +1,17 @@
+{"clip": "tub28-val-3500", "frame": 69, "fish": [
+{"x": 796, "y": 200, "length": 190, "clear": true, "note": "sharply bent (C-shape), head upper-left near 768,130, tail sweeping right to 900,182"},
+{"x": 921, "y": 341, "length": 170, "clear": true, "note": "head right at 992,327, tail over lily pad edge; in q0/q1 overlap"},
+{"x": 1508, "y": 22, "length": 168, "clear": true, "note": "near top edge, head left, over pot rim"},
+{"x": 1503, "y": 168, "length": 120, "clear": true, "note": "head upper-right, tail lower-left"},
+{"x": 1132, "y": 201, "length": 115, "clear": true, "note": "somewhat translucent, crossing yellow stem, head lower-left"},
+{"x": 1458, "y": 333, "length": 190, "clear": true, "note": "head lower-right, sharp"},
+{"x": 1824, "y": 440, "length": 172, "clear": true, "note": "over pot rim at right, head upper-right"},
+{"x": 1418, "y": 529, "length": 152, "clear": true, "note": "head lower-right; in q1/q3 overlap"},
+{"x": 372, "y": 697, "length": 320, "clear": true, "note": "large, blurred (near surface), over moss, head right"},
+{"x": 901, "y": 657, "length": 155, "clear": true, "note": "head right, pectoral fins spread; in q2/q3 overlap"},
+{"x": 1320, "y": 780, "length": 195, "clear": true, "note": "head lower-right, beside mossy stones"},
+{"x": 1037, "y": 1048, "length": 120, "clear": true, "note": "at bottom edge, head upper-left, tail out of frame, partly under pale rim glare"},
+{"x": 558, "y": 22, "length": 55, "clear": false, "note": "cut off by top edge; only tail end visible, body out of frame"},
+{"x": 559, "y": 291, "length": 40, "clear": false, "note": "small pale shape among moss at pot rim; maybe a small fish, maybe a pale stone"},
+{"x": 568, "y": 1022, "length": 100, "clear": false, "note": "faint pale streak near bottom edge, deep or under glare; probably a fish"}
+]}

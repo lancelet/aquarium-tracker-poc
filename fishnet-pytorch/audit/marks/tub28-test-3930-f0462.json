@@ -1,0 +1,23 @@
+{"clip": "tub28-test-3930", "frame": 462, "fish": [
+{"x": 1132, "y": 158, "length": 265, "clear": true, "note": "large, top centre, head lower right, big fan tail upper left"},
+{"x": 1405, "y": 168, "length": 150, "clear": true, "note": "slender, head lower right, crossed by a yellow stem"},
+{"x": 1735, "y": 85, "length": 300, "clear": true, "note": "large and blurred, over pot rim, cut off by top edge; unsure which end is the head, mark is centre of visible part (about 210 px visible)"},
+{"x": 704, "y": 247, "length": 103, "clear": true, "note": "small, head down, just above lily pad"},
+{"x": 838, "y": 310, "length": 177, "clear": true, "note": "over upper lily pad, head at left, tail at right"},
+{"x": 765, "y": 302, "length": 130, "clear": false, "note": "only a tail fan and thin stalk visible at x 697-765 in front of the lily-pad fish's head; maybe a second fish hidden under it, maybe not a fish; position a guess"},
+{"x": 1482, "y": 265, "length": 95, "clear": false, "note": "blurred grey shape, deep; probably a fish, head upper right"},
+{"x": 1685, "y": 281, "length": 40, "clear": false, "note": "small grey blob by inner pot rim; small deep fish or a pebble"},
+{"x": 1378, "y": 5, "length": 40, "clear": false, "note": "pale shape cut by top edge; part of a fish or a pale stone"},
+{"x": 727, "y": 519, "length": 200, "clear": true, "note": "curved body, tail arched at left, head lower right beside lower lily pad"},
+{"x": 654, "y": 594, "length": 135, "clear": true, "note": "slender, head lower left, tail touching the fish above"},
+{"x": 741, "y": 692, "length": 185, "clear": true, "note": "head up, tail curving to lower right"},
+{"x": 443, "y": 876, "length": 355, "clear": true, "note": "largest, over moss at bottom left, head upper right, fanned pectoral fins"},
+{"x": 951, "y": 948, "length": 290, "clear": true, "note": "bottom centre over pot rim, head at left, tail upper right"},
+{"x": 1128, "y": 628, "length": 210, "clear": true, "note": "head upper left, tail curving to lower right"},
+{"x": 1468, "y": 667, "length": 175, "clear": true, "note": "head at left; rear part tangled with a possible second fish, two tail-like branches at right"},
+{"x": 1515, "y": 650, "length": 110, "clear": false, "note": "possible second fish crossing the previous one, tail to upper right at about (1572,607); may be just that fish's bent tail"},
+{"x": 1252, "y": 804, "length": 210, "clear": true, "note": "head lower right, tail upper left"},
+{"x": 1084, "y": 863, "length": 143, "clear": true, "note": "small, horizontal, head at right"},
+{"x": 1880, "y": 590, "length": 380, "clear": true, "note": "large, near surface, head at left at about (1740,655), rear half beyond right edge; middle and length estimated (about 205 px visible)"},
+{"x": 1890, "y": 803, "length": 210, "clear": true, "note": "head lower left at about (1835,860), tail beyond right edge; middle and length estimated (about 135 px visible)"}
+]}
