@@ -3,6 +3,7 @@
 
     python -m fishnet.audit tiles --video V --clips /data/fishnet/real/clips --only val,test --out /data/fishnet/audit
     python -m fishnet.audit score --marks audit/marks --results RUN/real --out RUN/real/audit.json
+    python -m fishnet.audit sweep --marks audit/marks --model RUN/model.pt --clips /data/fishnet/real/clips --out RUN/real/sweep.json
 
 `tiles` takes the same frames of each clip that `evaluate_real --stills 6` writes (here the 2nd and 5th of the six)
 and cuts each, at the video's full 3840x2160, into four overlapping quarters with a grid drawn every 100 pixels of
@@ -130,6 +131,51 @@ def score(a):
         json.dump(out, fh, indent=1)
 
 
+def sweep(a):
+    """How the count of marks found, and of found fish without a mark, changes with the two thresholds of decoding;
+    and what the centre map and the fish map say at each mark. No tracking: single frames, after `--warm` frames of run-up."""
+    import torch
+    from .decode import body_length, decode
+    from .infer import Runner
+    runner = Runner(a.model)
+    centre_grid, fish_grid = (0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5), (0.3, 0.5)
+    table = {(c, f): dict(clear=0, clear_found=0, unsure=0, unsure_found=0, found=0, found_marked=0) for c in centre_grid for f in fish_grid}
+    marks_out = []
+    for path in sorted(glob.glob(os.path.join(a.marks, "*.json"))):
+        with open(path) as fh:
+            marks = json.load(fh)
+        if a.only and not any(s in marks["clip"] for s in a.only.split(",")):
+            continue
+        frames, _ = open_store(os.path.join(a.clips, marks["clip"]))
+        t0 = max(marks["frame"] - a.warm, 0)
+        for _, out in runner.outputs(frames[t0:marks["frame"] + 1]):
+            pass
+        heat, fishp = torch.sigmoid(out["centre"][0, 0]).cpu().numpy(), torch.sigmoid(out["fish"][0, 0]).cpu().numpy()
+        mxy = np.array([[m["x"], m["y"]] for m in marks["fish"]], np.float64).reshape(-1, 2)
+        clear = np.array([bool(m.get("clear", True)) for m in marks["fish"]], bool)
+        for m in marks["fish"]:
+            r = int(max(20, 0.25 * m.get("length", 120)))
+            x, y = int(m["x"]), int(m["y"])
+            win = (slice(max(y - r, 0), y + r + 1), slice(max(x - r, 0), x + r + 1))
+            marks_out.append({"clip": marks["clip"], "frame": marks["frame"], **m, "centre_max": round(float(heat[win].max()), 3),
+                              "fish_max": round(float(fishp[win].max()), 3), "fish_share": round(float((fishp[win] > 0.5).mean()), 3)})
+        for (c, f), row in table.items():
+            fish, _ = decode(out, centre_at=c, fish_at=f)
+            fxy = fish["xy"].numpy().astype(np.float64).reshape(-1, 2)
+            L = body_length(fish["kpt"]).numpy() if len(fxy) else np.zeros(0)
+            pairs = pair_up(mxy, fxy, np.maximum(40.0, 0.5 * L)) if len(mxy) and len(fxy) else []
+            got = {i for i, _ in pairs}
+            row["clear"] += int(clear.sum()); row["unsure"] += int((~clear).sum())
+            row["clear_found"] += int(sum(clear[i] for i in got)); row["unsure_found"] += int(sum(not clear[i] for i in got))
+            row["found"] += len(fxy); row["found_marked"] += len(pairs)
+    rows = [{"centre_at": c, "fish_at": f, **r} for (c, f), r in table.items()]
+    for r in rows:
+        print(f"centre {r['centre_at']:.2f} fish {r['fish_at']:.1f}: clear marks found {r['clear_found']}/{r['clear']}, unsure {r['unsure_found']}/{r['unsure']}, "
+              f"found without a mark {r['found'] - r['found_marked']}/{r['found']}", flush=True)
+    with open(a.out, "w") as fh:
+        json.dump({"model": a.model, "commit": os.environ.get("GIT_COMMIT", "unknown"), "thresholds": rows, "marks": marks_out}, fh, indent=1)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="what", required=True)
@@ -144,8 +190,15 @@ def main():
     p.add_argument("--results", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--untracked", action="store_true", help="count found fish that belong to no track as well")
+    p = sub.add_parser("sweep")
+    p.add_argument("--model", required=True)
+    p.add_argument("--clips", required=True)
+    p.add_argument("--marks", required=True)
+    p.add_argument("--out", required=True)
+    p.add_argument("--only", default="")
+    p.add_argument("--warm", type=int, default=30)
     a = ap.parse_args()
-    {"tiles": tiles, "score": score}[a.what](a)
+    {"tiles": tiles, "score": score, "sweep": sweep}[a.what](a)
 
 
 if __name__ == "__main__":
