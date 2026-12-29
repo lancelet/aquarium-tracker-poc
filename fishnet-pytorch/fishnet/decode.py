@@ -7,12 +7,14 @@ pixels. The half-size outputs are read at each pixel's 2x2 cell.
 Distances scale with the fish. Each peak has a length, read from the key points at the peak. A weaker peak within
 `apart` lengths of a stronger one is the same fish and is dropped (a large fish can raise several bumps; with
 merge="vote", only if the weaker peak's own vote lands nearer the stronger peak than itself), and a
-pixel joins a peak if its vote lands within `reach` lengths of it, at least `radius` pixels.
+pixel joins a peak if its vote lands within `reach` lengths of it, at least `radius` pixels. Two peaks whose pixels
+then vote, on average, for centres within `same` lengths of each other are one fish.
 
 Fish pixels that joined no peak are not thrown away (`rescue`). They are taken a connected patch at a time. A patch
-that touches a fish, is no larger than it and votes for a centre within `attach` lengths of that fish's is part of
-that fish (a tail, a fin). Otherwise a patch of `new_pixels` or more is a fish of its own, one whose centre the
-centre map did not mark; a smaller patch goes to the fish it touches, or is dropped if it touches none.
+that is no larger than a fish and votes for a centre within `attach` lengths of that fish's is part of it (a tail, a
+fin, a piece cut off by a plant); the fish tried is the one the patch touches, or else the one its votes land
+nearest. Otherwise a patch of `new_pixels` or more is a fish of its own, one whose centre the centre map did not
+mark; a smaller patch goes to the fish it touches, or is dropped if it touches none.
 """
 import cv2
 import torch
@@ -23,7 +25,7 @@ from . import config as C
 
 @torch.no_grad()
 def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="near", rescue=True,
-           attach=0.35, new_pixels=300):
+           attach=0.35, new_pixels=300, same=0.1):
     """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
     (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak, rescued), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
@@ -72,6 +74,19 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
         whose = torch.where(dist <= 1.0, near, -1)             # per fish pixel: the row of its fish, -1 for none yet
     else:
         whose = torch.full((len(px),), -1, dtype=torch.long, device=dev)
+    if same and n > 1:
+        got = whose >= 0
+        count = torch.bincount(whose[got], minlength=n).float()
+        c = torch.zeros(n, 2, device=dev).index_add_(0, whose[got], vote[got]) / count.clamp(min=1)[:, None]
+        d = torch.cdist(c, c) / torch.maximum(length[:, None], length[None]).clamp(min=1)
+        d[count == 0], d[:, count == 0] = float("inf"), float("inf")
+        into = list(range(n))
+        for i in range(1, n):                                  # strongest first
+            for j in (d[i, :i] <= same).nonzero().flatten().tolist():
+                if into[j] == j:
+                    into[i] = j
+                    break
+        whose = torch.where(got, torch.tensor(into, device=dev)[whose.clamp(min=0)], whose)
     sure = whose >= 0                                          # pixels whose own vote put them in their fish
     rescued = torch.zeros(n, dtype=torch.bool, device=dev)
     if rescue and not sure.all():
@@ -132,13 +147,14 @@ def _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels):
         label[py, px] = (whose + 1).float()
         touch = F.max_pool2d(label[None, None], 5, 1, 2)[0, 0][fy, fx].long()          # a fish within two pixels, 0 for none
         border = torch.zeros(m * (n + 1), device=dev).index_add_(0, patch * (n + 1) + touch, torch.ones(len(patch), device=dev)).view(m, n + 1)[:, 1:]
-        to = border.argmax(1)
         touches = border.sum(1) > 0
         count = torch.bincount(whose[~free], minlength=n).float()
         xy = torch.zeros(n, 2, device=dev).index_add_(0, whose[~free], vote[~free]) / count.clamp(min=1)[:, None]
-        xy = torch.where(count[:, None] > 0, xy, peak)
-        agrees = (centre - xy[to]).norm(dim=1) <= attach * length[to]
-        give = touches & ((agrees & (area <= count[to])) | (area < new_pixels))
+        far = torch.cdist(centre, xy) / length[None].clamp(min=1)
+        far[:, count == 0] = float("inf")
+        to = torch.where(touches, border.argmax(1), far.argmin(1))
+        agrees = far.gather(1, to[:, None])[:, 0] <= attach
+        give = (agrees & (area <= count[to])) | (touches & (area < new_pixels))
     new = ~give & (area >= new_pixels)
     target = torch.full((m,), -1, dtype=torch.long, device=dev)
     target[give] = to[give]
