@@ -64,10 +64,10 @@ class Tracker:
         return assigned
 
 
-def stitch(rows, embs, max_gap=300, speed=0.12, slack=1.0, min_cos=0.5, size_ratio=1.35):
+def stitch(rows, embs, max_gap=60, speed=0.06, slack=1.0, min_cos=0.6, size_ratio=1.35, reach=4.0):
     """Join tracks across gaps. rows: array (n, 6) of (frame, track, x, y, score, length); embs: {track: mean embedding}.
     A track ending at frame a may continue as one starting at frame b > a if b - a <= max_gap, the distance is at most
-    slack + speed * (b - a) body lengths, the lengths agree within size_ratio and the embeddings' cosine is at least
+    slack + speed * (b - a) body lengths and never more than `reach`, the lengths agree within size_ratio and the embeddings' cosine is at least
     min_cos. Returns {old track: new track}."""
     rows = np.asarray(rows, np.float64)
     tracks = sorted(set(rows[:, 1].astype(int)))
@@ -84,7 +84,7 @@ def stitch(rows, embs, max_gap=300, speed=0.12, slack=1.0, min_cos=0.5, size_rat
             L = max(length[a], length[b], 1.0)
             d = np.linalg.norm(first[b][2:4] - last[a][2:4]) / L
             cos = float(embs[a] @ embs[b])
-            if d <= slack + speed * gap and max(length[a], length[b]) <= size_ratio * min(length[a], length[b]) and cos >= min_cos:
+            if d <= min(reach, slack + speed * gap) and max(length[a], length[b]) <= size_ratio * min(length[a], length[b]) and cos >= min_cos:
                 cost[i, j] = d / (slack + speed * gap) + (1 - cos) + gap / max_gap
     rename = {tid: tid for tid in tracks}
     for i, j in zip(*linear_sum_assignment(cost)):

@@ -56,11 +56,15 @@ class Stitching(unittest.TestCase):
         return [(t, tid, x0 + 2.0 * t, 100.0, 1.0, 100.0) for tid, (a, b, x0) in spans.items() for t in range(a, b)]
 
     def test_joins_a_track_to_its_continuation(self):
-        rename = stitch(self.rows({1: (0, 50, 0.0), 2: (120, 160, 0.0)}), {1: one_hot(0), 2: one_hot(0)})
+        rename = stitch(self.rows({1: (0, 50, 0.0), 2: (90, 130, 0.0)}), {1: one_hot(0), 2: one_hot(0)})
         self.assertEqual(rename[2], 1)
 
+    def test_does_not_join_across_a_long_gap(self):
+        rename = stitch(self.rows({1: (0, 50, 0.0), 2: (200, 240, 0.0)}), {1: one_hot(0), 2: one_hot(0)})
+        self.assertEqual(rename[2], 2)
+
     def test_does_not_join_different_fish_or_distant_tracks(self):
-        rows = self.rows({1: (0, 50, 0.0), 2: (120, 160, 0.0)})
+        rows = self.rows({1: (0, 50, 0.0), 2: (90, 130, 0.0)})
         self.assertEqual(stitch(rows, {1: one_hot(0), 2: one_hot(1)})[2], 2)
         far = self.rows({1: (0, 50, 0.0), 2: (52, 90, 3000.0)})
         self.assertEqual(stitch(far, {1: one_hot(0), 2: one_hot(0)})[2], 2)
