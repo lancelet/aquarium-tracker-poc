@@ -31,9 +31,17 @@ class Prompting(unittest.TestCase):
         fish = [{"xy": torch.tensor([[25.0, 25.0]]), "score": torch.tensor([s])} for s in (0.4, 0.9)]
         got = prompts(fish, label, [np.array([7]), np.array([7])])
         self.assertEqual(len(got), 1)
-        self.assertEqual((got[0]["track"], got[0]["frame"], got[0]["point"]), (7, 1, [25, 25]))
+        self.assertEqual((got[0]["track"], got[0]["frame"], got[0]["points"]), (7, 1, [[25, 25]]))
         x0, y0, x1, y1 = got[0]["box"]
         self.assertTrue(x0 < 10 and y0 < 20 and x1 > 40 and y1 > 30)
+
+    def test_key_points_on_the_mask_join_the_point_and_the_box_can_be_left_out(self):
+        label = np.zeros((1, 60, 80), np.uint8)
+        label[:, 20:30, 10:40] = 1
+        fish = [{"xy": torch.tensor([[25.0, 25.0]]), "score": torch.tensor([0.9]), "kpt": torch.tensor([[[12.0, 25.0], [70.0, 25.0]]])}]
+        got = prompts(fish, label, [np.array([7])], pad=-1, spine=True)
+        self.assertEqual(got[0]["points"], [[25, 25], [12, 25]])
+        self.assertIsNone(got[0]["box"])
 
 
 class Looking(unittest.TestCase):

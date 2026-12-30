@@ -28,9 +28,10 @@ CONFIG = "configs/sam2.1/sam2.1_hiera_l.yaml"
 TINT = np.array([255, 0, 255], np.float32)
 
 
-def prompts(per_frame, labels, ids, crowd=150.0):
-    """One prompt per track: {track, frame, box (x0, y0, x1, y1), point (x, y)}, at the frame where the fish scores
-    highest, counting less when another fish is within `crowd` pixels."""
+def prompts(per_frame, labels, ids, crowd=150.0, pad=0.1, spine=False):
+    """One prompt per track: {track, frame, box (x0, y0, x1, y1), points [(x, y)]}, at the frame where the fish scores
+    highest, counting less when another fish is within `crowd` pixels. The box is the found mask's, wider by `pad` of
+    its longer side (no box if pad < 0). With `spine`, the key points lying on the mask are points too."""
     best = {}
     for t, (fish, frame_ids) in enumerate(zip(per_frame, ids)):
         xy = fish["xy"].numpy().reshape(-1, 2)
@@ -48,15 +49,21 @@ def prompts(per_frame, labels, ids, crowd=150.0):
         if not m.any():
             continue
         x, y, w, h = cv2.boundingRect(m)
-        pad = 4 + 0.1 * max(w, h)
         H, W = m.shape
-        box = [max(0.0, x - pad), max(0.0, y - pad), min(W - 1.0, x + w + pad), min(H - 1.0, y + h + pad)]
+        e = 4 + pad * max(w, h)
+        box = [max(0.0, x - e), max(0.0, y - e), min(W - 1.0, x + w + e), min(H - 1.0, y + h + e)] if pad >= 0 else None
         px, py = (int(round(v)) for v in per_frame[t]["xy"][j].tolist())
         if not (0 <= px < W and 0 <= py < H and m[py, px]):
             ys, xs = m.nonzero()
             k = ((xs - xs.mean()) ** 2 + (ys - ys.mean()) ** 2).argmin()
             px, py = int(xs[k]), int(ys[k])
-        out.append({"track": tid, "frame": t, "box": box, "point": [px, py]})
+        points = [[px, py]]
+        if spine:
+            for kx, ky in per_frame[t]["kpt"][j].tolist():
+                kx, ky = int(round(kx)), int(round(ky))
+                if 0 <= kx < W and 0 <= ky < H and m[ky, kx] and [kx, ky] not in points:
+                    points.append([kx, ky])
+        out.append({"track": tid, "frame": t, "box": box, "points": points})
     return out
 
 
@@ -74,8 +81,9 @@ def segment(checkpoint, frames, asked, tmp, device="cuda"):
     with torch.inference_mode(), torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
         state = predictor.init_state(video_path=tmp, offload_video_to_cpu=True)
         for i, p in enumerate(asked):
-            predictor.add_new_points_or_box(state, frame_idx=p["frame"], obj_id=i, points=np.array([p["point"]], np.float32),
-                                            labels=np.array([1], np.int32), box=np.array(p["box"], np.float32))
+            predictor.add_new_points_or_box(state, frame_idx=p["frame"], obj_id=i, points=np.array(p["points"], np.float32),
+                                            labels=np.ones(len(p["points"]), np.int32),
+                                            box=None if p["box"] is None else np.array(p["box"], np.float32))
         for reverse in (False, True):
             for t, objs, logits in predictor.propagate_in_video(state, start_frame_idx=T - 1 if reverse else 0, reverse=reverse):
                 found = (logits[:, 0] > 0).cpu().numpy()
@@ -181,6 +189,8 @@ def main():
     ap.add_argument("--centre-at", type=float, default=0.15)
     ap.add_argument("--start-at", type=float, default=0.15)
     ap.add_argument("--min-frames", type=int, default=10)
+    ap.add_argument("--box-pad", type=float, default=0.1, help="how much wider than the found mask the box is; below 0 for no box")
+    ap.add_argument("--spine", action="store_true", help="key points as points too")
     a = ap.parse_args()
     runner = Runner(a.model)
     for name in a.only.split(","):
@@ -192,7 +202,7 @@ def main():
             per_frame.append(fish)
             labels.append(label.to("cpu").numpy().astype(np.uint8))
         ids = drop_short(follow(per_frame, Tracker(new_at=a.start_at)), a.min_frames)
-        asked = prompts(per_frame, labels, ids)
+        asked = prompts(per_frame, labels, ids, pad=a.box_pad, spine=a.spine)
         seq = f"{name}-f{a.start:04d}"
         folder = os.path.join(a.out, seq)
         os.makedirs(folder, exist_ok=True)
