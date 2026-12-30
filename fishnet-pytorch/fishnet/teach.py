@@ -126,20 +126,30 @@ def path_of(mask, smooth=7):
     return c, int(np.clip(0.7 * extent + 30, 90, 420))
 
 
+def cut(picture, centre, half):
+    """The square of side 2 * half about `centre`, black where it leaves the picture."""
+    x0, y0 = int(round(centre[0])) - half, int(round(centre[1])) - half
+    H, W = picture.shape[:2]
+    out = np.zeros((2 * half, 2 * half) + picture.shape[2:], picture.dtype)
+    xa, xb, ya, yb = max(x0, 0), min(x0 + 2 * half, W), max(y0, 0), min(y0 + 2 * half, H)
+    if xa < xb and ya < yb:
+        out[ya - y0:yb - y0, xa - x0:xb - x0] = picture[ya:yb, xa:xb]
+    return out
+
+
 def fish_film(path, frames, mask, name, size=540, fps=10):
     centres, half = path_of(mask)
 
     def pictures():
         for t in range(len(mask)):
-            centre = (float(centres[t, 0]), float(centres[t, 1]))
-            a = cv2.resize(cv2.getRectSubPix(np.ascontiguousarray(frames[t]), (2 * half, 2 * half), centre), (size, size), interpolation=cv2.INTER_CUBIC)
-            m = cv2.resize(cv2.getRectSubPix(mask[t].astype(np.uint8) * 255, (2 * half, 2 * half), centre), (size, size), interpolation=cv2.INTER_LINEAR) > 127
+            a = cv2.resize(cut(np.asarray(frames[t]), centres[t], half), (size, size), interpolation=cv2.INTER_CUBIC)
+            m = cv2.resize(cut(mask[t].astype(np.uint8) * 255, centres[t], half), (size, size), interpolation=cv2.INTER_LINEAR) > 127
             b = a.copy()
             b[m] = (0.7 * a[m] + 0.3 * TINT).astype(np.uint8)
             edge = cv2.morphologyEx(m.astype(np.uint8), cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
             b[edge] = TINT.astype(np.uint8)
             both = np.concatenate([a, b], 1)
-            for colour, thick in (((0, 0, 0), 4), ((255, 255, 255), 1)):
+            for colour, thick in (((0, 0, 0), 3), ((255, 255, 255), 1)):
                 cv2.putText(both, f"{name}  frame {t}", (10, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, thick, cv2.LINE_AA)
             yield both
 

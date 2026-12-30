@@ -3,7 +3,7 @@ import unittest
 import numpy as np
 import torch
 
-from fishnet.teach import path_of, prompts, tidy
+from fishnet.teach import cut, path_of, prompts, tidy
 
 
 class Tidying(unittest.TestCase):
@@ -44,3 +44,7 @@ class Looking(unittest.TestCase):
         centres, half = path_of(m, smooth=1)
         self.assertAlmostEqual(centres[4, 0], 120.0, delta=1.0)
         self.assertEqual(half, 90)
+
+    def test_is_black_where_the_square_leaves_the_picture(self):
+        got = cut(np.full((10, 10), 7, np.uint8), (0.0, 5.0), 3)
+        self.assertTrue((got[:, :3] == 0).all() and (got[:, 3:] == 7).all())
