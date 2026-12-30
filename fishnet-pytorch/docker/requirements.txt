@@ -3,4 +3,4 @@ numpy==2.5.4
 opencv-python-headless==5.1.0.95
 scipy==1.18.1
 # Segment Anything 2, from its own repository (the package of that name on the index is someone else's copy).
-sam2 @ https://github.com/facebookresearch/sam2/archive/2b90b9f5ceec907a1c18123530e92e794ad901a4.tar.gz
+SAM-2 @ https://github.com/facebookresearch/sam2/archive/2b90b9f5ceec907a1c18123530e92e794ad901a4.tar.gz
