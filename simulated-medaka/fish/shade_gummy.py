@@ -48,7 +48,7 @@ WILD = {
     "fin_white": 0.0,      # white cells in the fins: 0 clear, 1 opaque white
     "fin_hide": 1.0,       # how much the whole fin hides of what is behind it, against the default: below 1 is a clearer film
     "fin_solid": 0.55,     # share of the fin's own light that comes off it as a surface; the rest glows through it
-    "fin_rim": 0.0,        # a pale line round each fin's free edge and along the tail's outer rays: 0 none, 1 solid
+    "fin_rim": 0.0,        # a pale line round each fin's free edge: 0 none, 1 solid
     "fin_rays": 0.0,       # how much more the rays hide than the film between them, whatever fin_hide says: 0 no more, 1 pale streaks
     "albino": 0.0,
     "seed": 0.0,
@@ -301,9 +301,9 @@ def skin_material(fish, look):
     fin_hide = g.add(0.03 + 0.10 * coat + 0.10 * white + 0.45 * look["fin_white"], g.mul(ray, g.add(0.22, g.mul(joints, 0.20))))
     fin_hide = g.clamp(g.mul(g.add(g.add(g.add(g.add(fin_hide, 0.30 * yellow), g.mul(fin_black, 0.8)), g.mul(edge, 0.9)), 0.75 * excess), look["fin_hide"]))
     if look["fin_rim"] or look["fin_rays"]:
-        # the free edge and the tail's two outer rays are thicker than the film and show as a pale line; so do the rays
-        rim = g.top(g.step(level, 0.89, 0.96), g.mul(is_tail, g.step(g.m("ABSOLUTE", g.sub(g.attr("fin_across"), 0.5)), 0.43, 0.48)))
-        pale = g.clamp(g.add(g.mul(rim, 0.85 * look["fin_rim"]), g.mul(ray, 0.45 * look["fin_rays"])))
+        # the free edge is thicker than the film and shows as a pale line; so do the rays
+        rim = g.step(level, 0.80, 0.93)
+        pale = g.clamp(g.add(g.mul(rim, 0.9 * look["fin_rim"]), g.mul(ray, 0.6 * look["fin_rays"])))
         fin_colour = g.mix(pale, fin_colour, WHITE)
         fin_hide = g.clamp(g.add(fin_hide, pale))
     # (a fin is a soft film in water: it has next to no highlight of its own. Given one, fins seen from above
