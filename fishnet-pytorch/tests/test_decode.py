@@ -106,19 +106,6 @@ class UnjoinedPixels(unittest.TestCase):
         self.assertEqual(len(fish["xy"]), 3)
         self.assertEqual(int(label[5:12, 5:12].max()), 0)
 
-    def test_a_piece_at_the_pictures_edge_is_a_fish(self):
-        out = {k: v.clone() for k, v in self.out.items()}
-        out["fish"][..., 0:12, 0:20] = 20.0
-        fish, label = decode(out)
-        self.assertEqual(len(fish["xy"]), 4)
-        self.assertEqual(int(fish["rescued"].sum()), 1)
-        self.assertEqual(int((label[0:12, 0:20] == 1 + int(fish["rescued"].nonzero()[0])).sum()), 240)
-        inside = {k: v.clone() for k, v in self.out.items()}
-        inside["fish"][..., 3:15, 3:23] = 20.0
-        fish, label = decode(inside)
-        self.assertEqual(len(fish["xy"]), 3)
-        self.assertEqual(int(label[3:15, 3:23].max()), 0)
-
     def test_two_bumps_on_one_fish_are_one_fish(self):
         out = {k: v.clone() for k, v in self.out.items()}
         x, y = np.rint(self.seq.tab["com"][0, 2]).astype(int)

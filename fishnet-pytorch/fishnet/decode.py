@@ -17,8 +17,7 @@ Fish pixels that joined no peak are not thrown away (`rescue`). They are taken a
 that is no larger than a fish and votes for a centre within `attach` lengths of that fish's is part of it (a tail, a
 fin, a piece cut off by a plant); the fish tried is the one the patch touches, or else the one its votes land
 nearest. Otherwise a patch of `new_pixels` or more is a fish of its own, one whose centre the centre map did not
-mark; a smaller patch goes to the fish it touches, or is dropped if it touches none. A patch at the picture's edge
-is a fish of its own from `edge_pixels`: most of that fish, its centre with it, is outside the picture.
+mark; a smaller patch goes to the fish it touches, or is dropped if it touches none.
 """
 import cv2
 import torch
@@ -31,7 +30,7 @@ PLAIN = {"merge": "near", "rescue": False, "same": 0}       # decoding as first 
 
 @torch.no_grad()
 def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_pixels=30, apart=0.3, reach=0.2, merge="vote", rescue=True,
-           attach=0.35, new_pixels=1000, same=0.2, edge_pixels=100):
+           attach=0.35, new_pixels=1000, same=0.2):
     """out: the network's heads for one frame. Returns (fish, label): `fish` a dict of CPU tensors with one row per fish
     (xy, score, area, box, fwd, bwd, kpt, attr, emb, peak, rescued), `label` (H, W) on the device: 1 + row, 0 for no fish."""
     heat = torch.sigmoid(out["centre"][0, 0].float())
@@ -98,7 +97,7 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
     sure = whose >= 0                                          # pixels whose own vote put them in their fish
     rescued = torch.zeros(n, dtype=torch.bool, device=dev)
     if rescue and not sure.all():
-        whose, extra, extra_score = _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels, edge_pixels)
+        whose, extra, extra_score = _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels)
         sure = sure | (whose >= n)
         peak, score = torch.cat([peak, extra]), torch.cat([score, extra_score.clamp(min=centre_at)])
         rescued = torch.cat([rescued, torch.ones(len(extra), dtype=torch.bool, device=dev)])
@@ -134,7 +133,7 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
     return {k: v[keep].cpu() for k, v in fish.items()}, label
 
 
-def _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels, edge_pixels):
+def _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels):
     """Give the fish pixels that joined no peak to a fish, a connected patch at a time (see the top of the file).
     Returns (whose, centres of the new fish, their centre-map values); new fish are rows len(peak) and up."""
     H, W = heat.shape
@@ -163,8 +162,7 @@ def _unjoined(whose, px, py, vote, peak, length, heat, attach, new_pixels, edge_
         to = torch.where(touches, border.argmax(1), far.argmin(1))
         agrees = far.gather(1, to[:, None])[:, 0] <= attach
         give = (agrees & (area <= count[to])) | (touches & (area < new_pixels))
-    at_edge = torch.zeros(m, device=dev).index_add_(0, patch, ((fx < 2) | (fy < 2) | (fx >= W - 2) | (fy >= H - 2)).float()) > 0
-    new = ~give & ((area >= new_pixels) | (at_edge & (area >= edge_pixels)))
+    new = ~give & (area >= new_pixels)
     target = torch.full((m,), -1, dtype=torch.long, device=dev)
     target[give] = to[give]
     target[new] = n + torch.arange(int(new.sum()), device=dev)
