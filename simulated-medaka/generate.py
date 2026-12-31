@@ -200,7 +200,7 @@ CAST_SPREAD = {
     # pale rim and rays from faint to plain, the tail a rounded fan; side fins from faint to showing
     "tub3": dict(melanin=(0.04, 0.50), leucin=(0.88, 1.0), xanthin=(0.0, 0.10),
                  window=(0.25, 0.62), body_light=(0.10, 0.85),
-                 fin_white=(0.15, 0.75), fin_hide=(0.06, 0.38), fin_solid=(0.12, 0.36), fin_rim=(0.25, 0.95), fin_rays=(0.15, 0.85),
+                 fin_white=(0.05, 0.65), fin_hide=(0.06, 0.38), fin_solid=(0.12, 0.36), fin_rim=(0.25, 0.95), fin_rays=(0.15, 0.85),
                  eye_blue=(0.3, 1.0), white=(0.92, 1.08), tint=(-0.02, 0.06),
                  pectoral=(0.55, 1.05), caudal=(1.0, 1.4), caudal_round=(0.25, 0.60)),
 }
