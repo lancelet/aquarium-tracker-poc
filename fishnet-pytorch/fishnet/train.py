@@ -22,7 +22,7 @@ from torch.utils.data import DataLoader
 from . import config as C
 from .common import Average, cosine, cycle, log_line, save, start_run
 from .data import RealCrops, SyntheticPairs, collate_pairs, hide_fish, load_sequences, photometric
-from .losses import hide_cells, losses, picture_loss, targets
+from .losses import WEIGHTS, hide_cells, losses, picture_loss, targets
 from .model import FishNet, load_weights
 
 
@@ -63,7 +63,10 @@ def main():
     ap.add_argument("--hide", type=float, default=0.0, help="share of windows in which part of a fish is covered for a few frames")
     ap.add_argument("--favour", default="", help="e.g. set5=4,set4=2: draw sequences whose names start so that many times as often")
     ap.add_argument("--leave-out", default="", help="prefixes of sequence names not to train on")
+    ap.add_argument("--weigh", default="", help="e.g. fins=0.1: loss weights other than those of losses.WEIGHTS")
     a = ap.parse_args()
+    for k, v in (kv.split("=") for kv in a.weigh.split(",") if kv):
+        WEIGHTS[k] = float(v) if k in WEIGHTS else sys.exit(f"no loss called {k}")
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp = dict(device_type=dev.type, dtype=torch.bfloat16, enabled=dev.type == "cuda")
