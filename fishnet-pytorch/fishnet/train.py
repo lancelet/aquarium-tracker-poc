@@ -58,6 +58,8 @@ def main():
     ap.add_argument("--every", type=int, default=1000)
     ap.add_argument("--augment", type=float, default=1.0)
     ap.add_argument("--attention", type=int, default=0, help="attention blocks at 1/32")
+    ap.add_argument("--pair", action="store_true", help="a second stem that sees each frame beside the one before")
+    ap.add_argument("--fins", action="store_true", help="outputs and losses for fins: fin membrane or not, motion at full size")
     ap.add_argument("--hide", type=float, default=0.0, help="share of windows in which part of a fish is covered for a few frames")
     ap.add_argument("--favour", default="", help="e.g. set5=4,set4=2: draw sequences whose names start so that many times as often")
     ap.add_argument("--leave-out", default="", help="prefixes of sequence names not to train on")
@@ -75,12 +77,12 @@ def main():
     print(f"training on {len(train_seqs)} sequences ({sum(s.frames for s in train_seqs)} frames, {sum(s.meta['has_flow'] for s in train_seqs)} with motion); "
           f"held out: {[s.meta['name'] for s in val_seqs]}", flush=True)
 
-    model = FishNet(attention=a.attention).to(dev).to(memory_format=torch.channels_last)
+    arch = {"attention": a.attention, "pair": a.pair, "fins": a.fins}
+    model = FishNet(**arch).to(dev).to(memory_format=torch.channels_last)
     if a.init:
         missing = load_weights(model, a.init, a.init_which)
         print(f"started from {a.init} ({a.init_which}); not loaded: {sorted({m.split('.')[0] for m in missing})}", flush=True)
 
-    arch = {"attention": a.attention}
     average = Average(model)
     enc = [p for n, p in model.named_parameters() if n.startswith("encoder.")]
     rest = [p for n, p in model.named_parameters() if not n.startswith("encoder.")]

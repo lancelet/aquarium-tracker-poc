@@ -9,7 +9,10 @@ convolutional GRU, so that it can be written again in TorchLean, which has no bi
     decoder      four steps back up to 1/2, each joined with the encoder's features of that size; the steps at
                  1/16, 1/8 and 1/4 pass half their channels through a GRU
     heads        from the 1/2 features: the mask-like outputs at full size by pixel shuffle, the rest at half size
-                 (fishnet.config.FULL and HALF)
+                 (fishnet.config.FULL and HALF; with fins=True also FULL_FINS)
+    pair         optionally, a second stem at 1/2 that sees the frame and how it differs from the one before, joined in
+                 at the last step up: a thin, clear fin shows best as a change. A clip's first frame is its own
+                 "before"; frame by frame, the frame before is carried in the state
     picture      three more channels used only for the fill-in-the-hidden-cells task on unlabelled frames
 """
 import torch
@@ -126,7 +129,7 @@ class Up(nn.Module):
 
 
 class FishNet(nn.Module):
-    def __init__(self, widths=(32, 64, 128, 256, 384), depths=(1, 2, 3, 4, 3), top=64, attention=0):
+    def __init__(self, widths=(32, 64, 128, 256, 384), depths=(1, 2, 3, 4, 3), top=64, attention=0, pair=False, fins=False):
         super().__init__()
         w = widths
         self.encoder = Encoder(w, depths)
@@ -135,25 +138,36 @@ class FishNet(nn.Module):
         self.up4 = Up(w[4], w[3], w[3], True)
         self.up3 = Up(w[3], w[2], w[2], True)
         self.up2 = Up(w[2], w[1], w[1], True)
-        self.up1 = Up(w[1], w[0], top, False)
-        self.n_full = sum(C.FULL.values())
+        self.pair = nn.Sequential(Conv(6, w[0], 2), Res(w[0])) if pair else None
+        self.up1 = Up(w[1], w[0] * (2 if pair else 1), top, False)
+        self.full = {**C.FULL, **(C.FULL_FINS if fins else {})}
+        self.n_full = sum(self.full.values())
         self.heads = nn.Sequential(Conv(top, 2 * top), nn.Conv2d(2 * top, 4 * self.n_full + sum(C.HALF.values()), 1))
         self.picture = nn.Sequential(Conv(top, top), nn.Conv2d(top, 12, 1), nn.PixelShuffle(2))
         bias = self.heads[1].bias.data
         bias.zero_()
-        for i, name in enumerate(C.FULL):
-            if name in ("fish", "centre", "amodal"):
+        i = 0
+        for name, c in self.full.items():
+            if name in ("fish", "centre", "amodal", "fin"):
                 bias[4 * i:4 * i + 4] = -4.0 if name == "centre" else -2.0   # rare classes start rare
+            i += c
 
     def features(self, x, state, frames):
-        state = state or [None] * 4
+        state = state or [None] * 5
         f = self.encoder(x)
+        last = None
+        if self.pair is not None:
+            clips = x.unflatten(0, (-1, frames))
+            first = clips[:, :1] if state[4] is None else state[4][:, None]
+            before = torch.cat([first, clips[:, :-1]], 1).flatten(0, 1)
+            f[0] = torch.cat([f[0], self.pair(torch.cat([x, x - before], 1))], 1)
+            last = clips[:, -1]
         m, s0 = self.memory(self.attention(f[4]), state[0], frames)
         x, s1 = self.up4(m, f[3], state[1], frames)
         x, s2 = self.up3(x, f[2], state[2], frames)
         x, s3 = self.up2(x, f[1], state[3], frames)
         x, _ = self.up1(x, f[0], None, frames)
-        return x, [s0, s1, s2, s3]
+        return x, [s0, s1, s2, s3, last]
 
     def forward(self, x, state=None, frames=1, picture=False):
         """x: (clips * frames, 3, H, W), normalised, H and W multiples of 32, the frames of each clip in order.
@@ -165,7 +179,7 @@ class FishNet(nn.Module):
         y = self.heads(x)
         full, half = F.pixel_shuffle(y[:, :4 * self.n_full], 2), y[:, 4 * self.n_full:]
         out, i = {}, 0
-        for name, c in C.FULL.items():
+        for name, c in self.full.items():
             out[name] = full[:, i:i + c]
             i += c
         i = 0

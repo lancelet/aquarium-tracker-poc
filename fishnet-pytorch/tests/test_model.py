@@ -17,7 +17,14 @@ class Network(unittest.TestCase):
             self.assertEqual(tuple(out[name].shape), (2, c, 64, 96))
         for name, c in C.HALF.items():
             self.assertEqual(tuple(out[name].shape), (2, c, 32, 48))
-        self.assertEqual(len(state), 4)
+        self.assertEqual(len(state), 5)
+
+    def test_fin_outputs(self):
+        out, _ = FishNet(**SMALL, fins=True)(torch.randn(2, 3, 64, 96))
+        for name, c in C.ALL_FULL.items():
+            self.assertEqual(tuple(out[name].shape), (2, c, 64, 96))
+        for name, c in C.HALF.items():
+            self.assertEqual(tuple(out[name].shape), (2, c, 32, 48))
 
     def test_a_clip_at_once_equals_frame_by_frame(self):
         torch.manual_seed(0)
@@ -33,6 +40,36 @@ class Network(unittest.TestCase):
                     one, state = model(x[clip * 3 + t][None], state)
                     for name in one:
                         self.assertTrue(torch.allclose(one[name][0], together[name][clip * 3 + t], atol=1e-5), name)
+
+    def test_with_the_frame_before_a_clip_at_once_equals_frame_by_frame(self):
+        torch.manual_seed(0)
+        model = FishNet(**SMALL, pair=True, fins=True).eval()
+        for p in model.parameters():
+            p.data.add_(0.05 * torch.randn_like(p))
+        x = torch.randn(2 * 3, 3, 64, 64)
+        with torch.no_grad():
+            together, _ = model(x, frames=3)
+            for clip in range(2):
+                state = None
+                for t in range(3):
+                    one, state = model(x[clip * 3 + t][None], state)
+                    for name in one:
+                        self.assertTrue(torch.allclose(one[name][0], together[name][clip * 3 + t], atol=1e-5), name)
+
+    def test_the_frame_before_matters_where_the_picture_changed(self):
+        torch.manual_seed(0)
+        model = FishNet(**SMALL, pair=True).eval()
+        for p in model.parameters():
+            p.data.add_(0.05 * torch.randn_like(p))
+        model.memory.gates.weight.data.zero_(), model.memory.gates.bias.data.fill_(-20.0)      # no memory but the frame before
+        for up in (model.up4, model.up3, model.up2):
+            up.gru.gates.weight.data.zero_(), up.gru.gates.bias.data.fill_(20.0)
+        a, b = torch.randn(1, 3, 64, 64), torch.randn(1, 3, 64, 64)
+        with torch.no_grad():
+            alone, _ = model(b)
+            same, _ = model(torch.cat([b, b]), frames=2)
+            after, _ = model(torch.cat([a, b]), frames=2)
+        self.assertGreater(float((after["fish"][1] - alone["fish"][0]).abs().max()), 1e-4)
 
     def test_state_matters(self):
         torch.manual_seed(0)

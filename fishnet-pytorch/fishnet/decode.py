@@ -1,6 +1,7 @@
 """From the network's per-pixel outputs for one frame to a list of fish.
 
-A fish is a peak of the centre map. Every fish pixel votes for a centre (its offset output added to the position the
+A fish is a peak of the centre map. A fish pixel is one the fish output marks, or the fin output if the network has
+one. Every fish pixel votes for a centre (its offset output added to the position the
 output is for) and joins the nearest peak within reach of its vote; a fish's other numbers are means over its
 pixels. The half-size outputs are read at each pixel's 2x2 cell.
 
@@ -63,7 +64,8 @@ def decode(out, centre_at=0.3, fish_at=0.5, window=9, radius=24.0, most=64, min_
         length = torch.zeros(0, device=dev)
     n = len(peak)
     label = torch.zeros(H, W, dtype=torch.long, device=dev)
-    py, px = (out["fish"][0, 0] > torch.logit(torch.tensor(fish_at)).item()).nonzero(as_tuple=True)
+    marked = torch.maximum(out["fish"][0, 0], out["fin"][0, 0]) if "fin" in out else out["fish"][0, 0]
+    py, px = (marked > torch.logit(torch.tensor(fish_at)).item()).nonzero(as_tuple=True)
     empty = {"xy": torch.zeros(0, 2), "score": torch.zeros(0), "area": torch.zeros(0), "box": torch.zeros(0, 4), "fwd": torch.zeros(0, 2),
              "bwd": torch.zeros(0, 2), "kpt": torch.zeros(0, len(C.KEYPOINTS), 2), "attr": torch.zeros(0, len(C.ATTRS)),
              "emb": torch.zeros(0, C.HALF["emb"]), "peak": torch.zeros(0, 2), "rescued": torch.zeros(0, dtype=torch.bool)}

@@ -40,10 +40,20 @@ class Decode(unittest.TestCase):
 
     def test_nothing_found_in_an_empty_frame(self):
         out = label_outputs(self.seq, 0, torch.device("cpu"))
-        out = {k: torch.full_like(v, -20.0) if k in ("fish", "centre") else v for k, v in out.items()}
+        out = {k: torch.full_like(v, -20.0) if k in ("fish", "fin", "centre") else v for k, v in out.items()}
         fish, label = decode(out)
         self.assertEqual(len(fish["xy"]), 0)
         self.assertEqual(int(label.max()), 0)
+
+    def test_what_only_the_fin_output_marks_is_fish_too(self):
+        out = label_outputs(self.seq, 0, torch.device("cpu"))
+        fins = out["fin"] > 0
+        self.assertGreater(int(fins.sum()), 100)
+        without = {k: v for k, v in dict(out, fish=torch.where(fins, -20.0, out["fish"])).items() if k not in ("fin", "motion")}
+        _, bare = decode(without)
+        _, whole = decode(dict(out, fish=without["fish"]))
+        self.assertEqual(int((bare[fins[0, 0]] > 0).sum()), 0)
+        self.assertEqual(int((whole[fins[0, 0]] > 0).sum()), int(fins.sum()))
 
 
 class UnjoinedPixels(unittest.TestCase):

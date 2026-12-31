@@ -28,6 +28,7 @@ def as_outputs(tg):
     big = 20.0
     sign = lambda m: (m.float() * 2 - 1) * big
     return {"fish": sign(tg["fish"]), "body": sign(tg["body"]), "amodal": sign(tg["amodal"]), "centre": torch.logit(tg["heat"].clamp(1e-4, 1 - 1e-4)),
+            "fin": sign(tg["fins"]), "motion": tg["motion"],
             "offset": tg["offset"], "flow": tg["flow"], "kpt": tg["kpt"], "uv": torch.logit(tg["uv"].clamp(1e-4, 1 - 1e-4)),
             "attr": torch.cat([tg["attr"][:, :1], sign(tg["attr"][:, 1:2] > 0.5), tg["attr"][:, 2:]], 1),
             "emb": torch.nn.functional.one_hot(tg["ids_h"] % 16, 16).permute(0, 3, 1, 2).float()}
@@ -41,7 +42,7 @@ def label_outputs(seq, t, dev):
     S = max(H, W) + (-max(H, W)) % 64
     win = cut_window(seq, t, 1, ((S - 1) / 2, (S - 1) / 2), 1.0, 0.0, False, S)
     out = as_outputs(targets({k: torch.from_numpy(v)[None].to(dev) for k, v in win.items()}))
-    return {k: v[..., :H, :W] if k in C.FULL else v[..., :(H + 1) // 2, :(W + 1) // 2] for k, v in out.items()}
+    return {k: v[..., :H, :W] if k in C.ALL_FULL else v[..., :(H + 1) // 2, :(W + 1) // 2] for k, v in out.items()}
 
 
 def score_sequence(seq, outputs, dev, min_frames=5, centre_at=0.3, start_at=0.4, **how):

@@ -31,7 +31,7 @@ class Runner:
             x = F.pad(normalise(x), (0, -W % 32, 0, -H % 32), mode="replicate").contiguous(memory_format=torch.channels_last)
             with torch.autocast(self.dev.type, dtype=torch.bfloat16, enabled=self.dev.type == "cuda"):
                 out, state = self.model(x, state)
-            yield t, {k: (v[..., :H, :W] if k in C.FULL else v[..., :(H + 1) // 2, :(W + 1) // 2]).float() for k, v in out.items()}
+            yield t, {k: (v[..., :H, :W] if k in C.ALL_FULL else v[..., :(H + 1) // 2, :(W + 1) // 2]).float() for k, v in out.items()}
 
 
 def follow(per_frame, tracker=None, join=True):
