@@ -14,7 +14,8 @@ HERE=$(cd "$(dirname "$0")/.." && pwd)
 RS=$(dirname "$HERE"); M=/rs/$(basename "$HERE")
 FRAMES=${SET4_FRAMES:-96}; SAMPLES=${SET4_SAMPLES:-96}; PREFIX=${SET4_PREFIX:-set4}
 FIRST=${SET4_FIRST:-401}; COUNT=${SET4_COUNT:-24}
-V=${SET4_VARY:-}                             # "set5": the settings of scene/vary.py closer() (set 5), with SET4_PREFIX=set5 SET4_FIRST=501
+V=${SET4_VARY:-}                             # "set5": the settings of scene/vary.py closer() (set 5), with SET4_PREFIX=set5 SET4_FIRST=501;
+                                             # "set6": those of finny() (set 6: fins and tails), with SET4_PREFIX=set6 SET4_FIRST=601
 U="$(id -u):$(id -g)"
 blender() { docker run --rm --user "$U" -e HOME=/tmp "$@"; }
 B="-v $RS:/rs blender-render:5.3.1 /rs/blender-5.3.1-linux-x64/blender"

@@ -118,12 +118,14 @@ TAIL_TWIST = {"spine_28": 0.15, "spine_29": 0.25, "spine_30": 0.60}
 
 
 def size_fins(rig, appearance):
-    """Side fins smaller and the tail fin larger or smaller, by this fish's own factors."""
+    """Side fins smaller, the tail fin larger or smaller and its free edge rounder (the outer rays shorter), by this
+    fish's own factors."""
     for bone in rig.pose.bones:
         if bone.name.startswith("pectoral_base"):
             bone.scale = (appearance.get("pectoral", 1.0),) * 3
         elif bone.name.startswith("caudal_ray") and bone.name.endswith("_a"):
-            bone.scale = (1.0, appearance.get("caudal", 1.0), 1.0)
+            out = abs(int(bone.name[len("caudal_ray"):-2]) - 5) / 4.0          # 0 for the middle ray of the nine, 1 for the outer two
+            bone.scale = (1.0, appearance.get("caudal", 1.0) * (1.0 - appearance.get("caudal_round", 0.0) * out ** 2), 1.0)
 
 
 def key_curve(action, datablock, path, index, frames, values):
@@ -194,12 +196,19 @@ CAST_SPREAD = {
                  fin_white=(0.30, 0.80), fin_hide=(0.25, 0.62), fin_solid=(0.12, 0.36),
                  eye_blue=(0.3, 1.0), white=(0.92, 1.08), tint=(-0.02, 0.06),
                  pectoral=(0.50, 0.95), caudal=(0.95, 1.35)),     # not shader settings: fin sizes against the asset's
+    # as tub2, with the fins of the footage's close-ups of 2026-12-31 (fishnet-results/d/fins): a nearly clear film, a
+    # pale rim and rays from faint to plain, the tail a rounded fan; side fins from faint to showing
+    "tub3": dict(melanin=(0.04, 0.50), leucin=(0.88, 1.0), xanthin=(0.0, 0.10),
+                 window=(0.25, 0.62), body_light=(0.10, 0.85),
+                 fin_white=(0.15, 0.75), fin_hide=(0.06, 0.38), fin_solid=(0.12, 0.36), fin_rim=(0.25, 0.95), fin_rays=(0.15, 0.85),
+                 eye_blue=(0.3, 1.0), white=(0.92, 1.08), tint=(-0.02, 0.06),
+                 pectoral=(0.55, 1.05), caudal=(1.0, 1.4), caudal_round=(0.10, 0.45)),
 }
-NOT_SHADER = ("white", "tint", "pectoral", "caudal")
+NOT_SHADER = ("white", "tint", "pectoral", "caudal", "caudal_round")
 CAST_SIZE = 60
 # What the asset files were shaded with beyond shade_gummy.LOOKS[look], so that a fish made again without any
 # change of its own comes out as the asset's (checked by rendering the two side by side)
-CAST_BASE = {"tub": {"iridophore": 1.0}, "tub2": {"iridophore": 1.0}}
+CAST_BASE = {"tub": {"iridophore": 1.0}, "tub2": {"iridophore": 1.0}, "tub3": {"iridophore": 1.0}}
 
 
 def cast(cast_seed, n=CAST_SIZE, shoal=None):
@@ -216,7 +225,7 @@ def cast(cast_seed, n=CAST_SIZE, shoal=None):
         for name, (lo, hi) in CAST_SPREAD.get(look, {}).items():
             app[name] = round(float(np.clip(r.normal((lo + hi) / 2, (hi - lo) / 4), lo - (hi - lo) * 0.15, hi + (hi - lo) * 0.15)), 4)
             app[name] = app[name] if name == "tint" else max(0.0, app[name])
-        for name in ("leucin", "body_light", "eye_blue", "white", "fin_white", "fin_hide"):
+        for name in ("leucin", "body_light", "eye_blue", "white", "fin_white", "fin_hide", "fin_rim", "fin_rays"):
             if name in app:
                 app[name] = min(1.2 if name == "white" and look != "tub" else 1.0, app[name])
         app["seed"] = round(float(r.uniform(0, 50)), 3)             # where the speckles and scale flecks fall

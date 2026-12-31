@@ -159,14 +159,31 @@ def closer(seed, matched):
     return {"params": P, "shoal": shoal, "behaviour": behaviour, "post": post}
 
 
+def finny(seed, matched):
+    """Set 6: as set 5, for fins and tails. Most fish have the "tub3" look (fins a nearly clear film with a pale rim
+    and rays, the tail a rounded fan: what close-ups of the footage show, fishnet-results/d/fins, 2026-12-31), the
+    rest the earlier looks; the fish turn and bend more, as the footage's do, so tails are seen curled and from the
+    side; and the picture is a little sharper, so that the fins' fine parts survive."""
+    W = closer(seed, matched)
+    rng = random.Random(seed * 15485863 + 5)
+    u = rng.uniform
+    logu = lambda lo, hi: lo * (hi / lo) ** rng.random()
+    W["shoal"]["looks"] = {"tub3": 0.75, "tub2": 0.15, "tub": 0.10}
+    W["behaviour"].update({"hover": dict(interval=1.1, gain=0.45, gain_sd=0.5, turn_sd=round(u(0.55, 0.95), 2), dwell=5.0),
+                           "cruise": dict(interval=0.55, gain=1.6, gain_sd=0.45, turn_sd=round(u(0.32, 0.6), 2), dwell=7.0),
+                           "turn_bend": round(u(18.0, 30.0), 1), "bend_gain": round(u(3.4, 5.0), 2), "bend_max": round(u(11.0, 15.0), 1)})
+    W["post"]["soft_sigma_at_1920"] = round(logu(0.3, 0.7), 2)
+    return W
+
+
 def repost(seed):
     """The camera's look alone, for grading an already rendered sequence again (batch/set3v.sh)."""
     return wider(seed, True)["post"]
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 2:                                       # vary.py SEED matched|scene params|shoal|behaviour|post [set5]
-        make = closer if sys.argv[4:] == ["set5"] else wider
+    if len(sys.argv) > 2:                                       # vary.py SEED matched|scene params|shoal|behaviour|post [set5|set6]
+        make = {"set5": closer, "set6": finny}.get(sys.argv[4] if len(sys.argv) > 4 else "", wider)
         print(json.dumps(make(int(sys.argv[1]), sys.argv[2] == "matched")[sys.argv[3]]))
     else:
         print(json.dumps(vary(int(sys.argv[1]))))
